@@ -14,13 +14,25 @@
  *                                      are served offline (young cache wins
  *                                      instantly, background revalidation;
  *                                      stale cache only when the network
- *                                      fails -> clients are notified)
+ *                                      fails -> clients are notified).
+ *                                      BOUNDED (task t_fc2254e4): each API
+ *                                      family keeps at most API_FAMILY_CAP
+ *                                      entries — overflow evicts the oldest
+ *                                      by store-time timestamp (X-Ct-Ts).
+ *                                      Previously every distinct query
+ *                                      string was cached forever.
  *             - /static/*, /icons/* .. NETWORK-FIRST with cache fallback:
  *                                      deploys ship new bytes without a
  *                                      version bump, and offline visits fall
  *                                      back to the last-seen (or precached)
  *                                      copy
  *             - Leaflet CDN css/js ... stale-while-revalidate (pinned 1.9.4)
+ *             - OSM map tiles ........ INTENTIONALLY NOT CACHED (task
+ *                                      t_fc2254e4): tile URLs are
+ *                                      high-cardinality (zoom × pan) and
+ *                                      would balloon the cache; the UI chip
+ *                                      documents that tiles need a
+ *                                      connection while spots still work.
  *   NON-GET   requests are NEVER intercepted (mutations must reach the
  *             server; a silent cache hit on a POST would lie to the UI).
  *             After a successful mutation the app posts
@@ -38,7 +50,7 @@
 
 // Bump whenever the shell changes (index.html / app.js / style.css /
 // sw.js): stale clients keep serving the OLD shell until this changes.
-const CT_VERSION = "5";
+const CT_VERSION = "6";
 const SHELL_CACHE = `ct-shell-${CT_VERSION}`;
 const RUNTIME_CACHE = `ct-runtime-${CT_VERSION}`;
 const CURRENT_CACHES = [SHELL_CACHE, RUNTIME_CACHE];
@@ -162,11 +174,57 @@ function storeable(res) {
   return !!res && (res.ok || res.type === "opaque");
 }
 
+// Runtime API cache BOUND (task t_fc2254e4): the runtime cache used to be
+// unbounded — every distinct query string (water × date × species combos,
+// photo ids, day windows) was cached forever. Now each API family keeps at
+// most API_FAMILY_CAP entries; overflow evicts the OLDEST by stored
+// timestamp. The timestamp is a header stamped at store time (X-Ct-Ts),
+// because the Date header is unreliable for ordering (proxy reuse, skew).
+const API_FAMILY_CAP = 32;
+const TS_HEADER = "X-Ct-Ts";
+
+// Stamp a COPY of the response with a store-time epoch for eviction
+// ordering. Opaque responses cannot be reconstructed, so they are stored
+// as-is (they sort as oldest-first and evict first — acceptable: they are
+// cross-origin noise, never app data).
+function stamped(res) {
+  if (res.type === "opaque") return res;
+  const r = new Response(res.body, res);
+  r.headers.set(TS_HEADER, String(Date.now()));
+  return r;
+}
+
+// After storing an API entry, evict the oldest same-family entries beyond
+// the cap. Best-effort: a cache hiccup must never break the response.
+async function enforceApiCap(cache, req) {
+  try {
+    const fam = apiFamily(req);
+    if (!fam) return;
+    const keys = await cache.keys();
+    const famKeys = keys.filter((k) => apiFamily(k) === fam);
+    if (famKeys.length <= API_FAMILY_CAP) return;
+    const dated = [];
+    for (const k of famKeys) {
+      const r = await cache.match(k, REQ_OPTS);
+      const ts = r && r.headers.get(TS_HEADER);
+      dated.push([ts ? Number(ts) : 0, k]);
+    }
+    dated.sort((a, b) => a[0] - b[0]);
+    const excess = famKeys.length - API_FAMILY_CAP;
+    for (let i = 0; i < excess; i++) await cache.delete(dated[i][1], REQ_OPTS);
+  } catch (_) {
+    /* eviction is best-effort */
+  }
+}
+
 function revalidate(cache, req) {
   // Fire-and-forget background refresh; failures are invisible by design.
   fetch(req)
-    .then((res) => {
-      if (storeable(res)) return cache.put(req, res.clone(), REQ_OPTS);
+    .then(async (res) => {
+      if (!storeable(res)) return;
+      const isApi = isApiGet(req);
+      await cache.put(req, isApi ? stamped(res.clone()) : res.clone(), REQ_OPTS);
+      if (isApi) enforceApiCap(cache, req);
     })
     .catch(() => {});
 }
@@ -227,8 +285,9 @@ async function apiStrategy(req) {
   try {
     const fresh = await fetch(req);
     if (storeable(fresh)) {
-      cache.put(req, fresh.clone(), REQ_OPTS);
+      cache.put(req, stamped(fresh.clone()), REQ_OPTS);
       if (fam) DIRTY_FAMILIES.delete(fam); // fresh data stored — clean again
+      enforceApiCap(cache, req); // keep the family under API_FAMILY_CAP
     }
     return fresh;
   } catch (_) {

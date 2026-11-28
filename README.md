@@ -26,6 +26,23 @@ folder `fishing/` (image built from this repo). The compose file consumes
 the GHCR image with `pull_policy: always` — see that repo's
 `fishing/README.md` for the stack variables.
 
+## Network posture (trusted LAN only)
+
+There is **no authentication** in v1 — the app assumes a trusted network.
+Accordingly:
+
+- **No CORS middleware is registered.** The SPA is same-origin, so the API
+  needs no cross-origin access; a cross-origin caller gets no
+  `Access-Control-Allow-Origin` header and cannot read responses. (An
+  earlier build shipped `allow_origins=["*"]` on the unauthenticated API —
+  removed in task t_fc2254e4.)
+- **The listening port must never be exposed beyond the trusted network.**
+  No port-forward to the internet, no public reverse proxy, no tunnel.
+  Anyone who can reach the port can read and mutate all trips, catches,
+  photos and gear.
+- The service worker only intercepts same-origin traffic plus the pinned
+  Leaflet CDN assets — it never caches or forwards data elsewhere.
+
 ## Configuration (env)
 
 | Var | Default | Meaning |
@@ -68,8 +85,11 @@ Interactive docs: `http://localhost:8000/docs`.
   Dormant stations are labeled, not silently dropped. Cached 15 min.
 - **Lunar phase**: computed locally in-process (fixed almanac-verified
   new-moon epoch + mean synodic month — `app/services/lunar.py`, validated
-  against published 2026 almanac dates in the smoke test). No external API;
-  the Weather tab shows a 🌑–🌘 line beside sunrise/sunset for every water.
+  against published 2026 almanac dates in the smoke test). No external API.
+  Display-only and deliberately LOW-PROMINENCE (task t_fc2254e4): the
+  Weather tab shows it as a folded "lunar (extra)" block and the Plan tab's
+  conditions end with a collapsed lunar line — visible, but not presented
+  as a forecasting input.
 - Every source degrades gracefully: on fetch failure the last cached payload
   is served with `stale: true` and its `fetched_at` timestamp; with no cache
   at all the panel shows an explicit error instead of crashing.
@@ -146,8 +166,17 @@ for Collins Lake, the kayak gate, the gear edit round-trip (PUT/422/
 DELETE + restore), the relocated FishBrain import (CSV/JSON import with
 fuzzy columns + tolerant dates + water matching + batch undo, unified GET
 filters, Reddit disabled path, hermetic parser/matching fixtures — no live
-Reddit calls), and the trim/tier-1/quick-win regressions (nav has no
+Reddit calls), the trim/tier-1/quick-win regressions (nav has no
 Community/Chat tabs, relocated import card under Trips, no composite
 wx-fit score in the UI, map min-zoom floor + permanent water label,
 tempUnit chip contract, horse-free page title, trip-card overflow menu +
-human dates). Leaves the DB as found.
+human dates), and the hardening pass (task t_fc2254e4): busy_timeout set
+on every connection, a concurrent write held >5 s no longer 500s (waits,
+then succeeds), a lock held past busy_timeout yields a friendly 503, CORS
+is absent (cross-origin requests get no ACAO header), the FishBrain
+photo_url scheme guard (javascript: URLs render as text, never links),
+renderCatches error path, orphaned-user degradation (null, not 500),
+`_fetched_ts` stripped from the public weather bundle, the SW per-family
+cache cap, chunked import commits, oversized-upload draining (clean 413),
+photo startup reconciliation, and the lunar demotion. Leaves the DB as
+found.

@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from .. import config, db
 from ..services import photo_store
+from ..services.rawbody import drain_body, receive_bounded
 
 log = logging.getLogger(__name__)
 
@@ -58,18 +59,21 @@ async def upload_photo(trip_id: int, request: Request,
     # Reject oversized bodies. We still DRAIN the request first: answering
     # mid-upload makes strict clients (urllib, curl) see a broken pipe when
     # they keep sending; a clean 413 after the body is consumed is polite.
+    # Drain to the DECLARED length (a 5 GB upload is fully consumed, not
+    # aborted at 2x the cap), bounded by a hard ceiling so a pathological
+    # stream cannot pin the worker forever.
     clen = request.headers.get("content-length")
     if clen is not None and clen.isdigit() and int(clen) > config.PHOTO_MAX_BYTES:
-        received = 0
-        while received < config.PHOTO_MAX_BYTES * 2:
-            msg = await request.receive()
-            received += len(msg.get("body", b""))
-            if not msg.get("more_body", False):
-                break
+        await drain_body(request, min(int(clen), config.BODY_DRAIN_CEILING))
         raise HTTPException(413, f"photo exceeds the {config.PHOTO_MAX_BYTES // (1024 * 1024)} MB limit")
 
-    body = await request.body()
-    if len(body) > config.PHOTO_MAX_BYTES:
+    # Normal path, memory-bounded: also covers chunked bodies (no declared
+    # length) and lying Content-Length headers — anything past the cap is
+    # drained, not buffered.
+    body, total = await receive_bounded(
+        request, config.PHOTO_MAX_BYTES, config.BODY_DRAIN_CEILING
+    )
+    if total > config.PHOTO_MAX_BYTES:
         raise HTTPException(413, f"photo exceeds the {config.PHOTO_MAX_BYTES // (1024 * 1024)} MB limit")
 
     fields, files = photo_store.parse_multipart(body, boundary)

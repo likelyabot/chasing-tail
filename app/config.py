@@ -26,6 +26,20 @@ PHOTO_DIR = Path(os.environ.get("PHOTO_DIR", str(Path(DATABASE_PATH).parent / "p
 # Upload policy for POST /api/trips/<id>/photos.
 PHOTO_MAX_BYTES = 10 * 1024 * 1024  # ~10 MB hard cap (413 above it)
 
+# How much of an OVERSIZED request body we are willing to consume before
+# answering. Strict HTTP clients (curl, urllib, browsers) keep streaming a
+# POST even after the server decided to reject it; answering mid-stream makes
+# them see a broken pipe instead of our clean 413. So we drain the body —
+# but only up to this ceiling, so a multi-GB lie costs us bounded time and
+# zero memory (nothing past the cap is accumulated).
+BODY_DRAIN_CEILING = 256 * 1024 * 1024  # 256 MB
+
+# SQLite write-lock patience (milliseconds). Concurrent writers wait this
+# long before surfacing "database is locked" — long enough for a slow
+# bulk import to finish, short enough that a wedged lock fails with a
+# retryable 503 instead of hanging the request forever.
+BUSY_TIMEOUT_MS = 15_000
+
 # Upstream fetch policy.
 UPSTREAM_TIMEOUT_S = float(os.environ.get("UPSTREAM_TIMEOUT_S", "20"))
 USER_AGENT = "chasing-tail/0.1 (LAN trip planner; contact: likelyabot@users.noreply.github.com)"

@@ -126,7 +126,30 @@ Verifies the acceptance criteria:
       - Plan tab output structured into labelled sections in reading
         order: targets -> conditions -> gear -> limits (narrative tips
         under their target; hard data Rod/Lure/Line/Limit separated)
-      - SW CT_VERSION bumped to 5 (shell changed)
+      - SW CT_VERSION bumped to 6 (shell changed; hardening pass)
+  20. hardening (task t_fc2254e4):
+      - concurrency: PRAGMA busy_timeout on every connection; a concurrent
+        write held >5 s waits and succeeds (hermetic lock-hold test); a
+        lock held past busy_timeout yields a friendly 503 "database busy";
+        community import commits in chunks (per 200 rows)
+      - security: CORS middleware DROPPED (cross-origin requests get no
+        ACAO header); FishBrain photo_url only rendered as a link when
+        ^https?:// (scheme guard; javascript: URLs show as inert text);
+        community
+        import pre-checks Content-Length before buffering; oversized
+        uploads drain to the declared length (bounded ceiling) then 413
+        cleanly; /api/weather strips underscore-prefixed internals
+        (_fetched_ts) from the public bundle
+      - robustness: renderCatches try/catch + inline error + retry (mirror
+        renderPhotos); edit-trip water picker is a <select> dialog (no
+        silent no-op on mistyped names); orphaned user degrades to
+        user_name=null (hermetic); startup reconciliation deletes photo
+        files with no DB row (hermetic)
+      - SW: per-family runtime cache cap (32 entries, oldest-by-timestamp
+        eviction via X-Ct-Ts stamp); OSM tiles intentionally uncached —
+        offline limitation documented in the UI chip
+      - lunar: demoted to a collapsible "extra" in Plan + Weather
+        (display-only, folded; still shown)
 Exit code 0 = all pass.
 """
 import base64
@@ -1695,8 +1718,326 @@ def test_frontend_polish(BASE):
           'class="plan-label"' in js_src and 'class="plan-tip"' in js_src)
 
     # --- SW: shell version bumped so stale clients revalidate -----------------
-    check("sw: CT_VERSION bumped to 5 for the shell change",
-          'const CT_VERSION = "5";' in sw_src)
+    check("sw: CT_VERSION bumped to 6 for the shell change (was 5; t_fc2254e4)",
+          'const CT_VERSION = "6";' in sw_src)
+
+
+# ===========================================================================
+# 20. Hardening (task t_fc2254e4): concurrency, security, robustness, SW
+# ===========================================================================
+
+def _fetch_text(path, timeout=90):
+    """GET a text asset; returns (status, text)."""
+    r = urllib.request.Request(BASE + path, method="GET")
+    try:
+        with urllib.request.urlopen(r, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+
+
+def _has_underscore_key(obj):
+    """True if any dict key anywhere in this JSON value starts with '_'."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str) and k.startswith("_"):
+                return True
+            if _has_underscore_key(v):
+                return True
+    elif isinstance(obj, list):
+        return any(_has_underscore_key(v) for v in obj)
+    return False
+
+
+def run_hardening_hermetic():
+    """In-process hardening checks against a TEMP database.
+
+    Points config.DATABASE_PATH/PHOTO_DIR at a scratch dir and drives the
+    real FastAPI app through starlette's TestClient (httpx is already an
+    app dependency), so we can:
+      - read the busy_timeout pragma on a real app connection,
+      - hold the SQLite write lock from a thread and watch a concurrent
+        POST behave (wait-then-succeed; friendly 503 past the timeout),
+      - orphan a user row and prove the trips join degrades to null,
+      - exercise the startup photo reconciliation on a scratch photo dir.
+    Config is restored before return; the temp dir is removed.
+    """
+    import shutil
+    import tempfile
+    import threading
+    import sqlite3 as sq
+    from pathlib import Path
+
+    import app.config as cfg
+    import app.db as dbmod
+
+    try:
+        from app.main import app
+        from fastapi.testclient import TestClient
+    except ImportError as e:
+        check("hermetic: fastapi TestClient importable (httpx present)",
+              False, f"(import failed: {e})")
+        return
+
+    tmp = tempfile.mkdtemp(prefix="ct-hardening-")
+    orig_db, orig_photo = cfg.DATABASE_PATH, cfg.PHOTO_DIR
+    cfg.DATABASE_PATH = os.path.join(tmp, "hardening.db")
+    cfg.PHOTO_DIR = Path(tmp) / "photos"  # the app expects a Path (calls .mkdir)
+
+    def call(client, method, path, **kw):
+        """TestClient -> (status, body) like the suite's req() helper.
+
+        starlette's TestClient returns a Response object; normalize it so
+        the checks below read identically to the live-HTTP checks.
+        """
+        resp = getattr(client, method)(path, **kw)
+        try:
+            body = resp.json()
+        except Exception:
+            body = resp.text
+        return resp.status_code, body
+
+    try:
+        dbmod.init_db()
+        with TestClient(app) as client:
+            # --- busy_timeout is set on every app connection ---------------
+            c = dbmod.connect()
+            bt = c.execute("PRAGMA busy_timeout").fetchone()[0]
+            c.close()
+            check("hermetic: db.connect() sets PRAGMA busy_timeout >= 10000ms",
+                  bt >= 10000, f"(got {bt})")
+
+            # Setup: user + trip + water
+            st, u = call(client, "post", "/api/users", json={"name": "Hardener"})
+            uid = u["id"]
+            st, ws = call(client, "get", "/api/waters")
+            wid = ws[0]["id"]
+            st, t = call(client, "post", "/api/trips", json={
+                "user_id": uid, "water_id": wid, "date": "2026-12-20"})
+            tid = t["id"]
+
+            def hold_lock(seconds):
+                hc = sq.connect(cfg.DATABASE_PATH)
+                hc.execute("BEGIN IMMEDIATE")
+                time.sleep(seconds)
+                hc.commit()
+                hc.close()
+
+            # --- concurrent write held >5s: waits, then succeeds (no 500) --
+            th = threading.Thread(target=hold_lock, args=(7,))
+            th.start()
+            t0 = time.monotonic()
+            st, body = call(client, "post", "/api/catches", json={
+                "trip_id": tid, "species": "Concurrency Bass", "count": 1},
+                timeout=120)
+            elapsed = time.monotonic() - t0
+            th.join()
+            check("hermetic: POST /api/catches during a 7s write-lock hold -> 201 (waits, no 500)",
+                  st == 201 and body.get("species") == "Concurrency Bass",
+                  f"(got {st} {str(body)[:120]})")
+            check("hermetic: the write actually WAITED for the lock (elapsed >= 5s)",
+                  elapsed >= 5.0, f"(elapsed {elapsed:.1f}s)")
+
+            # --- lock held PAST busy_timeout: friendly 503, not bare 500 ---
+            th = threading.Thread(target=hold_lock, args=(17,))
+            th.start()
+            t0 = time.monotonic()
+            st, body = call(client, "post", "/api/catches", json={
+                "trip_id": tid, "species": "Busy Bass", "count": 1},
+                timeout=120)
+            elapsed = time.monotonic() - t0
+            th.join()
+            detail = body.get("detail") if isinstance(body, dict) else str(body)
+            check("hermetic: lock held past busy_timeout -> 503 'database busy' (not 500)",
+                  st == 503 and "busy" in str(detail).lower(),
+                  f"(got {st} {str(body)[:120]})")
+            check("hermetic: the 503 came after waiting ~busy_timeout (10s <= elapsed <= 20s)",
+                  10.0 <= elapsed <= 20.0, f"(elapsed {elapsed:.1f}s)")
+
+            # --- orphaned user: trips degrade to null, not 500 -------------
+            oc = sq.connect(cfg.DATABASE_PATH)
+            oc.execute("PRAGMA foreign_keys=OFF")
+            oc.execute("DELETE FROM users WHERE id=?", (uid,))
+            oc.commit()
+            oc.close()
+            st, trips = call(client, "get", "/api/trips")
+            mine = ([x for x in trips if x["id"] == tid]
+                    if isinstance(trips, list) else [])
+            check("hermetic: GET /api/trips with an ORPHANED user -> 200, user_name null (not 500)",
+                  st == 200 and mine and mine[0]["user_name"] is None,
+                  f"(got {st} {str(mine)[:120]})")
+            st, one = call(client, "get", f"/api/trips/{tid}")
+            check("hermetic: GET /api/trips/<id> with orphaned user -> 200, user_name null",
+                  st == 200 and one.get("user_name") is None,
+                  f"(got {st} {str(one)[:120]})")
+
+            # --- startup photo reconciliation -------------------------------
+            from app.services import photo_store
+            pdir = os.path.join(cfg.PHOTO_DIR, str(tid))  # tid exists (API-made)
+            os.makedirs(pdir, exist_ok=True)
+            legit = os.path.join(pdir, "aaa111bbb222ccc333ddd444eee555.jpg")
+            with open(legit, "wb") as f:
+                f.write(b"\xff\xd8\xff\xe0fake")
+            orphan = os.path.join(pdir, "fff999aaa888bbb777ccc666ddd555.png")
+            with open(orphan, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\nfake")
+            tmpfile = os.path.join(pdir, ".tmp-crashleftover")
+            with open(tmpfile, "wb") as f:
+                f.write(b"junk")
+            stranger = os.path.join(pdir, "notaphoto.txt")
+            with open(stranger, "wb") as f:
+                f.write(b"leave me")
+            rc = dbmod.connect()
+            rc.execute(
+                "INSERT INTO photos (id, trip_id, catch_id, ext, size_bytes, created_utc) "
+                "VALUES (?,?,?,?,?,?)",
+                ("aaa111bbb222ccc333ddd444eee555", tid, None, "jpg", 14,
+                 "2026-11-28T00:00:00Z"))
+            rc.commit()
+            removed = photo_store.reconcile_orphan_photos(rc)
+            rc.close()
+            check("hermetic: startup reconciliation removes orphan + .tmp, keeps legit + strangers",
+                  removed == 2 and not os.path.exists(orphan)
+                  and not os.path.exists(tmpfile)
+                  and os.path.exists(legit) and os.path.exists(stranger),
+                  f"(removed={removed} orphan_kept={os.path.exists(orphan)} "
+                  f"tmp_kept={os.path.exists(tmpfile)} legit_kept={os.path.exists(legit)} "
+                  f"stranger_kept={os.path.exists(stranger)})")
+    finally:
+        cfg.DATABASE_PATH, cfg.PHOTO_DIR = orig_db, orig_photo
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_hardening(base, user_id):
+    print("\n[20] hardening (task t_fc2254e4)")
+
+    js_st, js = _fetch_text("/static/app.js")
+    sw_st, sw = _fetch_text("/sw.js")
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    db_src = open(os.path.join(repo, "app", "db.py")).read()
+    main_src = open(os.path.join(repo, "app", "main.py")).read()
+    comm_src = open(os.path.join(repo, "app", "routers", "community.py")).read()
+
+    # --- concurrency ---------------------------------------------------------
+    check("concurrency: db.connect() sets PRAGMA busy_timeout (source)",
+          "PRAGMA busy_timeout" in db_src)
+    check("concurrency: community import commits in chunks (IMPORT_COMMIT_CHUNK)",
+          "IMPORT_COMMIT_CHUNK = 200" in comm_src
+          and "% IMPORT_COMMIT_CHUNK == 0" in comm_src)
+
+    # --- security: CORS dropped ----------------------------------------------
+    r = urllib.request.Request(base + "/api/waters", method="GET",
+                               headers={"Origin": "http://attacker.example"})
+    try:
+        with urllib.request.urlopen(r, timeout=30) as resp:
+            cors_hdr, st = resp.headers.get("Access-Control-Allow-Origin"), resp.status
+    except urllib.error.HTTPError as e:
+        cors_hdr, st = e.headers.get("Access-Control-Allow-Origin"), e.code
+    check("security: cross-origin request gets NO Access-Control-Allow-Origin (CORS dropped)",
+          st == 200 and cors_hdr is None, f"(status {st}, ACAO={cors_hdr!r})")
+    check("security: no CORSMiddleware registered in main.py (source)",
+          "CORSMiddleware" not in main_src)
+
+    # --- security: photo_url scheme guard (XSS) -------------------------------
+    check("xss: app.js defines the http(s)-only link guard",
+          js_st == 200 and "const SAFE_LINK_RE = /^https?:\\/\\//i;" in js)
+    check("xss: FishBrain photo <a> is emitted only when the guard passes",
+          "SAFE_LINK_RE.test(String(r.photo_url))" in js
+          and 'href="${esc(r.photo_url)}"' in js)
+    st, ws = req("GET", "/api/waters")
+    wid = ws[0]["id"]
+    st, tr = req("POST", "/api/trips",
+                 {"user_id": user_id, "water_id": wid, "date": "2026-12-21"})
+    tid = tr["id"]
+    evil_csv = ("species,date,weight,length,location,notes,photo\n"
+                "Bass,2026-11-01,2.5,14,Collins Lake,xss probe,javascript:alert(1)\n"
+                "Trout,2026-11-02,1.2,11,Loon Lake,ok photo,https://example.com/t.jpg\n")
+    st, imp = req_raw("POST", "/api/community/fishbrain/import", evil_csv,
+                      ctype="text/csv")
+    batch_x = as_dict(imp).get("batch_id") if st == 200 else None
+    check("xss: crafted export imports (server stores raw data; UI guard is client-side)",
+          st == 200 and as_dict(imp).get("imported") == 2, f"(got {st} {str(imp)[:120]})")
+    st, com = req("GET", "/api/community?days=30")
+    rows = as_dict(com).get("fishbrain", {}).get("rows", [])
+    evil = [x for x in rows if x.get("photo_url") == "javascript:alert(1)"]
+    ok_photo = [x for x in rows if x.get("photo_url") == "https://example.com/t.jpg"]
+    check("xss: malicious photo_url round-trips through the API unchanged (guard is in the UI)",
+          st == 200 and len(evil) == 1 and len(ok_photo) == 1,
+          f"(got {st} n_evil={len(evil)} n_ok={len(ok_photo)})")
+    if batch_x:
+        req("DELETE", f"/api/community/fishbrain/import/{batch_x}")
+
+    # --- frontend robustness ---------------------------------------------------
+    m = re.search(r"async function renderCatches\(tripId\) \{.*?\n\}", js, re.S)
+    rc_fn = m.group(0) if m else ""
+    check("robustness: renderCatches has a try/catch error path with retry (mirror renderPhotos)",
+          "try {" in rc_fn and "catch" in rc_fn
+          and "Couldn't load catches" in rc_fn and "data-retrycatches" in rc_fn,
+          f"(fn_len={len(rc_fn)})")
+    check("ux: edit-trip water picker is a <select> dialog (free-text prompt gone)",
+          "function pickWaterDialog" in js and '<select id="dlg-water">' in js
+          and 'prompt("Water name:"' not in js)
+
+    # --- backend robustness ----------------------------------------------------
+    check("robustness: trips user join is guarded (null, not crash) — source",
+          'd["user_name"] = u["name"] if u else None' in open(
+              os.path.join(repo, "app", "routers", "trips.py")).read())
+
+    # --- security: _fetched_ts stripped from the public weather bundle --------
+    st, wb = req("GET", "/api/weather/collins-lake", timeout=120)
+    wb = as_dict(wb)
+    check("security: /api/weather bundle carries NO underscore-prefixed internals",
+          st in (200, 502) and not _has_underscore_key(wb),
+          f"(got {st} {str(wb)[:160]})")
+
+    # --- service worker ----------------------------------------------------------
+    check("sw: per-family cache cap present (API_FAMILY_CAP + X-Ct-Ts stamping + eviction)",
+          sw_st == 200 and "API_FAMILY_CAP = 32" in sw and '"X-Ct-Ts"' in sw
+          and "enforceApiCap" in sw and "stamped(" in sw,
+          f"(got {sw_st})")
+    check("sw: tiles intentionally not cached — documented in the SW header",
+          "INTENTIONALLY NOT CACHED" in sw)
+    check("map: offline tile limitation documented in the UI chip copy",
+          "map tiles need a connection (not cached offline)" in js)
+
+    # --- lunar demotion -------------------------------------------------------------
+    check("lunar: demoted to a collapsible 'extra' in BOTH Plan and Weather (still displayed)",
+          js.count('<details class="lunar-extra">') >= 2
+          and "lunar (extra)" in js and "display-only" in js)
+
+    # --- oversized bodies: drain, then a CLEAN 413 (no broken pipe) ---------------
+    st, tr2 = req("POST", "/api/trips",
+                  {"user_id": user_id, "water_id": wid, "date": "2026-12-22"})
+    tid2 = tr2["id"]
+    big = b"\xff\xd8\xff\xe0" + b"x" * (25 * 1024 * 1024)  # 25MB > 2x the 10MB cap
+    st, raw, _hdrs = req_multipart(
+        f"/api/trips/{tid2}/photos",
+        [("file", "huge.jpg", big, "image/jpeg")], timeout=300)
+    check("robustness: 25MB photo (>2x cap) -> clean 413 after full drain (no broken pipe)",
+          st == 413, f"(got {st} {str(raw)[:120]})")
+    req("DELETE", f"/api/trips/{tid2}")
+
+    big_txt = ("species,date,weight,length,location\n"
+               + "Bass,2026-11-01,1.0,10,Pond\n" * 80000)  # ~2.2MB > 2MB cap
+    st, body = req_raw("POST", "/api/community/fishbrain/import", big_txt,
+                       ctype="text/csv", timeout=300)
+    check("robustness: ~2.2MB export (>2MB cap) -> 413 (pre-checked, drained, not buffered)",
+          st == 413, f"(got {st} {str(body)[:120]})")
+
+    big_ok = ("species,date,weight,length,location\n"
+              + "Trout,2026-11-03,0.5,8,Loon Lake\n" * 2500)  # ~67KB, 13 chunks
+    st, imp2 = req_raw("POST", "/api/community/fishbrain/import", big_ok,
+                       ctype="text/csv", timeout=300)
+    check("robustness: 2500-row import (multi-chunk commits) -> 200 with all rows",
+          st == 200 and as_dict(imp2).get("imported") == 2500,
+          f"(got {st} {str(imp2)[:120]})")
+    if st == 200:
+        req("DELETE", f"/api/community/fishbrain/import/{as_dict(imp2)['batch_id']}")
+
+    req("DELETE", f"/api/trips/{tid}")
+
+    # --- hermetic (in-process, temp DB): locks, orphans, reconciliation ---------
+    run_hardening_hermetic()
 
 
 def main():
@@ -2386,6 +2727,9 @@ def main():
 
     # 19. frontend polish (task t_30aaeeba): mobile + inline errors + brand + plan.
     test_frontend_polish(BASE)
+
+    # 20. hardening (task t_fc2254e4): concurrency, security, robustness, SW.
+    test_hardening(BASE, user_id)
 
     # 10. cleanup: delete catch + trip
     st, _ = req("DELETE", f"/api/catches/{catch_id}")

@@ -121,6 +121,10 @@ def connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    # Wait out concurrent writers (bulk imports, other requests) instead of
+    # failing fast: without this, the sqlite3 default 5 s timeout turned a
+    # briefly-held write lock into a bare 500 on ordinary POSTs.
+    conn.execute(f"PRAGMA busy_timeout={config.BUSY_TIMEOUT_MS}")
     return conn
 
 

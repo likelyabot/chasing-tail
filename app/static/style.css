@@ -210,6 +210,29 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 .lightbox-inner { max-width: 94vw; max-height: 94vh; display: flex; flex-direction: column; gap: 10px; }
 #lightbox-img { max-width: 90vw; max-height: 78vh; object-fit: contain; border-radius: 8px; }
 .lightbox-bar { display: flex; align-items: center; gap: 10px; }
+/* ---------- water-picker dialog (task t_fc2254e4) ----------
+   Small modal over a dimmed backdrop for the trip-edit water <select>.
+   Mirrors the lightbox backdrop treatment; the dialog is a .card. */
+.dlg-backdrop {
+  position: fixed; inset: 0; z-index: 1000; background: rgba(4, 8, 6, .88);
+  display: flex; align-items: center; justify-content: center;
+}
+.dlg {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  padding: 16px 18px; width: min(92vw, 360px);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.dlg select { width: 100%; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+/* ---------- lunar "extra" (task t_fc2254e4) ----------
+   Demoted lunar phase: a FOLDED <details> block, dimmer than a regular
+   condition line, so it stays visible-but-secondary (display-only). */
+.lunar-extra { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 4px; }
+.lunar-extra summary { cursor: pointer; color: var(--dim); font-size: .9rem; list-style: none; }
+.lunar-extra summary::-webkit-details-marker { display: none; }
+.lunar-extra summary::before { content: "▸ "; }
+.lunar-extra[open] summary::before { content: "▾ "; }
+.lunar-extra .meta { margin-top: 4px; }
 /* ---------- productive-spot map ---------- */
 .map-box {
   height: 400px; border-radius: 12px; border: 1px solid var(--border);

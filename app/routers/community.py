@@ -17,10 +17,17 @@ from collections.abc import Iterator
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from .. import db
+from .. import config, db
 from ..services import community as comm
+from ..services.rawbody import drain_body, receive_bounded
 
 router = APIRouter(prefix="/api/community", tags=["community"])
+
+# Bulk imports commit in CHUNKS (per N rows) instead of one giant
+# transaction: each commit releases the SQLite write lock briefly, so
+# concurrent writers (a catch logged mid-import) wait milliseconds, not the
+# whole import — combined with busy_timeout this keeps the API responsive.
+IMPORT_COMMIT_CHUNK = 200
 
 
 def get_conn() -> Iterator[sqlite3.Connection]:
@@ -57,7 +64,22 @@ async def fishbrain_import(
     skipped and counted, never fatal. Returns the normalized rows plus
     their matched water (null = "Other").
     """
-    raw = await request.body()
+    # Pre-check the declared size BEFORE buffering anything (mirrors the
+    # photos router): a multi-GB POST is drained to its declared length
+    # (bounded by the hard ceiling) and rejected with 413, instead of being
+    # received fully into RAM before the 2 MB cap could even be checked.
+    clen = request.headers.get("content-length")
+    if clen is not None and clen.isdigit() and int(clen) > comm.MAX_EXPORT_BYTES:
+        await drain_body(request, min(int(clen), config.BODY_DRAIN_CEILING))
+        raise HTTPException(413, "export too large (max 2 MB)")
+
+    # Memory-bounded read — also covers chunked bodies and lying
+    # Content-Length headers (anything past the cap is drained, not kept).
+    raw, total = await receive_bounded(
+        request, comm.MAX_EXPORT_BYTES, config.BODY_DRAIN_CEILING
+    )
+    if total > comm.MAX_EXPORT_BYTES:
+        raise HTTPException(413, "export too large (max 2 MB)")
     if not raw.strip():
         raise HTTPException(400, "empty export — paste a FishBrain CSV or JSON export")
     try:
@@ -79,7 +101,7 @@ async def fishbrain_import(
         "VALUES (?,?,?,?)",
         (batch_id, now, len(rows), label),
     )
-    for r in rows:
+    for i, r in enumerate(rows):
         conn.execute(
             """INSERT INTO fishbrain_rows
                (batch_id, imported_at, species, date, weight_lb, length_in,
@@ -88,6 +110,11 @@ async def fishbrain_import(
             (batch_id, now, r["species"], r["date"], r["weight_lb"], r["length_in"],
              r["location"], r["notes"], r["photo_url"]),
         )
+        # Periodic commit: release the write lock between chunks so other
+        # writers are not queued behind the entire import (see
+        # IMPORT_COMMIT_CHUNK).
+        if (i + 1) % IMPORT_COMMIT_CHUNK == 0:
+            conn.commit()
     conn.commit()
     return {
         "batch_id": batch_id,

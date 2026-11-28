@@ -160,3 +160,51 @@ def sweep_trip_photos(trip_id: int) -> int:
     except OSError:
         log.warning("photo sweep failed for trip %s", trip_id)
     return removed
+
+
+def reconcile_orphan_photos(conn) -> int:
+    """STARTUP sweep: delete photo files that have no DB row.
+
+    Closes the gap left by the delete order (row committed first, file
+    unlinked after): a crash between those two steps — or a wiped database
+    with a surviving volume — strands files on the data volume. This runs
+    once at boot (main.lifespan) and removes:
+
+    * ``.tmp-*`` leftovers from a crashed upload (store_photo's temp name),
+    * ``<photo_id>.<ext>`` files whose id has no row in the photos table.
+
+    Files that don't match the photo naming scheme are left untouched.
+    Returns the number of files removed; errors are logged, never raised.
+    """
+    removed = 0
+    root = Path(config.PHOTO_DIR)
+    if not root.is_dir():
+        return 0
+    for trip_dir in sorted(root.iterdir()):
+        if not trip_dir.is_dir() or not trip_dir.name.isdigit():
+            continue  # not a trip dir — leave anything else in place
+        for p in sorted(trip_dir.iterdir()):
+            if not p.is_file():
+                continue
+            if p.name.startswith(".tmp-"):
+                try:
+                    p.unlink()
+                    removed += 1
+                    log.info("removed crashed-upload temp file %s", p.name)
+                except OSError:
+                    log.warning("could not remove temp file %s", p)
+                continue
+            stem, dot, ext = p.name.rpartition(".")
+            if not dot or ext not in MEDIA_TYPES:
+                continue  # not a photo file we recognise — leave it alone
+            row = conn.execute(
+                "SELECT 1 FROM photos WHERE id = ?", (stem,)
+            ).fetchone()
+            if row is None:
+                try:
+                    p.unlink()
+                    removed += 1
+                    log.info("removed orphan photo file %s (no DB row)", p.name)
+                except OSError:
+                    log.warning("could not remove orphan photo file %s", p)
+    return removed

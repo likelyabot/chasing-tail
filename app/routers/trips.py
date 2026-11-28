@@ -32,9 +32,12 @@ def _row_to_out(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     ).fetchone()
     d["water_name"] = w["name"] if w else None
     d["water_slug"] = w["slug"] if w else None
-    d["user_name"] = conn.execute(
+    # Mirror the water join: an orphaned user_id (row deleted out-of-band)
+    # degrades to null instead of crashing the whole trips list with a 500.
+    u = conn.execute(
         "SELECT name FROM users WHERE id = ?", (row["user_id"],)
-    ).fetchone()["name"]
+    ).fetchone()
+    d["user_name"] = u["name"] if u else None
     d["catch_count"] = conn.execute(
         "SELECT COUNT(*) FROM catches WHERE trip_id = ?", (row["id"],)
     ).fetchone()[0]

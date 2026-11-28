@@ -139,7 +139,8 @@ FIELD_VARIANTS = {
     ),
 }
 
-MAX_EXPORT_CHARS = 2_000_000
+MAX_EXPORT_BYTES = 2_000_000  # ~2 MB hard cap on a pasted export (413 above it)
+MAX_EXPORT_CHARS = MAX_EXPORT_BYTES  # back-compat alias (byte count ~= char count for UTF-8 exports)
 _WEIGHT_MAX = 10_000.0   # lb — anything bigger is a parse artifact
 _LENGTH_MAX = 200.0      # in
 

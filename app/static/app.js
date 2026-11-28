@@ -4,6 +4,12 @@
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
+// External-link hygiene: third-party data (FishBrain photo_url) is only
+// ever rendered as a CLICKABLE link when it is an http(s) URL. Anything
+// else — javascript:, data:, vbscript:, blank-relative tricks — is shown
+// as inert text. A crafted export must never become executable UI.
+const SAFE_LINK_RE = /^https?:\/\//i;
+
 let USERS = [];
 let WATERS = [];
 
@@ -464,7 +470,17 @@ async function loadTrips() {
 
 async function renderCatches(tripId) {
   const box = $(`[data-catches="${tripId}"]`);
-  const catches = await api(`/api/catches?trip_id=${tripId}`);
+  if (!box) return;
+  let catches;
+  try {
+    catches = await api(`/api/catches?trip_id=${tripId}`);
+  } catch (err) {
+    // Mirror renderPhotos: a transient failure must not leave STALE catches
+    // with no feedback — surface the error inline with a retry affordance.
+    box.innerHTML = `<div class="err" style="margin-top:8px">Couldn't load catches: ${esc(err.message)}
+      <button class="ghost" data-retrycatches="${tripId}" style="margin-left:8px;padding:2px 8px">retry</button></div>`;
+    return;
+  }
   box.innerHTML = catches.length
     ? catches.map((c) => `
       <div class="catch-row" data-catch="${c.id}">
@@ -474,6 +490,45 @@ async function renderCatches(tripId) {
         <button class="danger" data-delcatch="${c.id}" style="padding:2px 8px">✕</button>
       </div>`).join("")
     : `<div class="meta" style="margin-top:8px">No catches logged yet.</div>`;
+}
+
+// Water picker for trip editing: a real <select> over the known waters, not
+// a free-text prompt. The old prompt matched by EXACT name, so a mistype
+// ("Collins lk") silently no-opped the water change. The dialog resolves to
+// the chosen water NAME, or null on Cancel/Escape/backdrop-click.
+function pickWaterDialog(currentName) {
+  return new Promise((resolve) => {
+    const opts = WATERS.map((w) =>
+      `<option value="${esc(w.name)}"${w.name === currentName ? " selected" : ""}>${esc(w.name)}</option>`
+    ).join("");
+    const dlg = document.createElement("div");
+    dlg.className = "dlg-backdrop";
+    dlg.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="Change water">
+      <h3 style="margin-top:0">Change water</h3>
+      <label class="meta" for="dlg-water">Water</label>
+      <select id="dlg-water">${opts}</select>
+      <div class="dlg-actions">
+        <button class="ghost" data-dlg-cancel>Cancel</button>
+        <button class="btn" data-dlg-ok>Save</button>
+      </div>
+    </div>`;
+    document.body.appendChild(dlg);
+    const sel = $("#dlg-water");
+    sel.focus();
+    let done = false;
+    const close = (v) => {
+      if (done) return;
+      done = true;
+      document.removeEventListener("keydown", onKey, true);
+      dlg.remove();
+      resolve(v);
+    };
+    const onKey = (e) => { if (e.key === "Escape") close(null); };
+    document.addEventListener("keydown", onKey, true);
+    dlg.querySelector("[data-dlg-cancel]").addEventListener("click", () => close(null));
+    dlg.querySelector("[data-dlg-ok]").addEventListener("click", () => close(sel.value));
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) close(null); });
+  });
 }
 
 $("#trip-list").addEventListener("click", async (e) => {
@@ -498,7 +553,9 @@ $("#trip-list").addEventListener("click", async (e) => {
     return;
   }
   if (t.closest(".trip-menu")) closeTripMenus(); // acting from the menu: close it
-  if (t.dataset.togglecatch) {
+  if (t.dataset.retrycatches) {
+    renderCatches(t.dataset.retrycatches);
+  } else if (t.dataset.togglecatch) {
     $(`[data-addform="${t.dataset.togglecatch}"]`).toggleAttribute("hidden");
   } else if (t.dataset.savecatch) {
     const form = $(`[data-addform="${t.dataset.savecatch}"]`);
@@ -535,8 +592,9 @@ $("#trip-list").addEventListener("click", async (e) => {
     try {
       const trip = (await api(`/api/trips/${t.dataset.edittrip}`));
       const water = WATERS.find((w) => String(w.id) === String(trip.water_id));
-      const user = USERS.find((u) => String(u.id) === String(trip.user_id));
-      const name = prompt("Water name:", water?.name || "");
+      // Select-based water picker (no more exact-name prompt): a choice is
+      // always a real water, and Cancel aborts the whole edit.
+      const name = await pickWaterDialog(water?.name || "");
       if (name === null) return;
       const date = prompt("Date (YYYY-MM-DD):", trip.date);
       if (date === null) return;
@@ -546,7 +604,7 @@ $("#trip-list").addEventListener("click", async (e) => {
       await api(`/api/trips/${trip.id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          water_id: WATERS.find((w) => w.name === name)?.id,
+          water_id: WATERS.find((w) => w.name === name)?.id ?? trip.water_id,
           date, target_species: species || null, notes: notes || null,
           status: ["planned", "completed", "cancelled"].includes(status) ? status : trip.status,
         }),
@@ -740,10 +798,18 @@ function renderBriefing(body, b) {
   if (pr && pr.inhg != null) {
     lines.push(`Pressure ${Number(pr.inhg).toFixed(2)} inHg (${pr.hpa} hPa) · ${esc(pr.trend)}`);
   }
+  // Lunar: demoted to a COLLAPSIBLE "extra" (task t_fc2254e4). Display-only,
+  // less prominent — full prominence lent it false scientific weight. Kept
+  // (folded, at the end of the conditions) because the user wants lunar shown.
   const ln = conds.lunar;
+  let lunarDetail = "";
   if (ln && ln.phase) {
-    lines.push(`${PHASE_EMOJI[ln.phase] || ""} ${phasePretty(ln.phase)}` +
-      (ln.illumination_pct != null ? ` · ${Math.round(ln.illumination_pct)}% lit` : ""));
+    const pctTxt = ln.illumination_pct != null ? `${Math.round(ln.illumination_pct)}% lit` : "";
+    lunarDetail =
+      `<details class="lunar-extra">` +
+      `<summary>${PHASE_EMOJI[ln.phase] || "🌙"} ${phasePretty(ln.phase)} <span class="meta">· extra</span></summary>` +
+      `<div class="meta">${pctTxt ? pctTxt + " · " : ""}display-only — not a forecast input</div>` +
+      `</details>`;
   }
   for (const [view, fallback] of [[conds.water_level, "Water level"], [conds.flow, "Flow"]]) {
     if (!view) continue;
@@ -761,6 +827,7 @@ function renderBriefing(body, b) {
   html += lines.length
     ? lines.map((l) => `<div class="bf-cond-line">${l}</div>`).join("")
     : `<div class="meta">No condition data (upstreams unavailable).</div>`;
+  html += lunarDetail;
   html += `</div>`;
 
   // --- Bring: base gear checklist + conditional items highlighted ---
@@ -998,7 +1065,11 @@ document.addEventListener("keydown", (e) => {
 // Productive-spot map — Leaflet (CDN) + OSM tiles
 // Offline posture: if the CDN script fails to load (typeof L === "undefined")
 // or tiles can't be fetched, the map degrades to a note + the text spot list
-// below it. The app never blocks on the map.
+// below it. The app never blocks on the map. Base-map tiles are INTENTIONALLY
+// not cached by the service worker (task t_fc2254e4): tile URLs are
+// high-cardinality (zoom × pan) and caching them would balloon the SW cache
+// for marginal benefit — the "map tiles need a connection" chip documents the
+// limitation instead.
 // ============================================================================
 const LEAFLET_IMG_BASE = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/";
 const MAP = { map: null, water: null, adding: false, markers: [], waterLayer: null, waterBounds: null, hasFootprint: false, tilesOk: 0, watchdog: null };
@@ -1025,7 +1096,7 @@ function setTilesNote(unavailable) {
       chip = document.createElement("div");
       chip.id = "mp-tilechip";
       chip.className = "map-tilechip";
-      chip.textContent = "tiles unavailable — offline? spots still work";
+      chip.textContent = "map tiles need a connection (not cached offline) — spots still work";
       $("#mp-map").appendChild(chip);
     }
   } else if (chip) {
@@ -1648,15 +1719,18 @@ async function loadWeather() {
       if (sunUp) sunBits.push(`☀️ Sunrise ${sunUp}`);
       if (sunDown) sunBits.push(`🌇 Sunset ${sunDown}`);
       const sunLine = sunBits.length ? `<div class="sunline">${sunBits.join(" · ")}</div>` : "";
-      // Lunar line: computed server-side (pure local calc, no external API),
-      // same date basis as the rest of the bundle. Renders for every water;
-      // missing/invalid fields degrade to a hidden line, never "undefined".
+      // Lunar: demoted to a collapsible "extra" (task t_fc2254e4) — computed
+      // server-side (pure local calc, no external API), same date basis as
+      // the rest of the bundle, but FOLDED by default: full prominence lent
+      // it false scientific weight. Kept because the user wants lunar shown;
+      // missing/invalid fields degrade to a hidden block, never "undefined".
       const ln = (w && typeof w.lunar === "object" && w.lunar) ? w.lunar : null;
       const lunarBits = [];
+      let lunarPretty = "";
       if (ln && PHASE_EMOJI[ln.phase] && Number.isFinite(ln.illumination_pct)) {
         const pct = Math.max(0, Math.min(100, Math.round(ln.illumination_pct)));
-        const pretty = ln.phase.split(" ").map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(" ");
-        lunarBits.push(`${PHASE_EMOJI[ln.phase]} ${pretty} · ${pct}% lit`);
+        lunarPretty = ln.phase.split(" ").map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(" ");
+        lunarBits.push(`${PHASE_EMOJI[ln.phase]} ${lunarPretty} · ${pct}% lit`);
         if (Number.isInteger(ln.next_full_moon_in_days)) {
           lunarBits.push(ln.next_full_moon_in_days === 0 ? "full tonight" : `full in ${ln.next_full_moon_in_days}d`);
         }
@@ -1664,7 +1738,11 @@ async function loadWeather() {
           lunarBits.push(ln.next_new_moon_in_days === 0 ? "new tonight" : `new in ${ln.next_new_moon_in_days}d`);
         }
       }
-      const lunarLine = lunarBits.length ? `<div class="sunline">${lunarBits.join(" · ")}</div>` : "";
+      const lunarLine = lunarBits.length
+        ? `<details class="lunar-extra"><summary>${lunarPretty} <span class="meta">· lunar (extra)</span></summary>
+           <div class="sunline">${lunarBits.join(" · ")}</div>
+           <div class="meta">display-only — not a forecast input</div></details>`
+        : "";
       omHtml = `
         <div class="card">
           <h3 style="margin-top:0">Hourly (next 24h) <span class="meta">temp °F · wind mph</span>${omStale}</h3>
@@ -1993,7 +2071,9 @@ async function loadFbImports() {
           <span class="chip">${esc(fbWaterLabel(r.water))}</span></div>
         <div class="meta">${r.date ? esc(r.date) : "undated"}${r.weight_lb != null ? ` · ${r.weight_lb} lb` : ""}${r.length_in != null ? ` · ${r.length_in} in` : ""}${r.location ? ` · ${esc(r.location)}` : ""}</div>
         ${r.notes ? `<div class="meta">${esc(r.notes)}</div>` : ""}
-        ${r.photo_url ? `<div class="meta">📷 <a href="${esc(r.photo_url)}" target="_blank" rel="noopener noreferrer">photo</a></div>` : ""}
+        ${r.photo_url ? (SAFE_LINK_RE.test(String(r.photo_url))
+          ? `<div class="meta">📷 <a href="${esc(r.photo_url)}" target="_blank" rel="noopener noreferrer">photo</a></div>`
+          : `<div class="meta">📷 ${esc(r.photo_url)}</div>`) : ""}
       </div>`).join("")
       : `<div class="meta">No imports yet — paste a FishBrain export above.</div>`;
   } catch (err) {

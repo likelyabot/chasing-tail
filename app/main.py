@@ -2,19 +2,26 @@
 
 LAN-only by design (no auth in v1 — trusted network). Run:
     uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+Networking posture: the SPA is same-origin, so NO CORS middleware is
+registered — cross-origin API callers get no Access-Control-Allow-Origin
+and simply cannot use the API. That is deliberate: this service holds
+personal fishing data and assumes a trusted LAN. The listening port must
+NEVER be exposed beyond the trusted network (no port-forward to the
+internet, no reverse proxy on a public IP). See README "Network posture".
 """
 import logging
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config, db
 from .routers import catches, chat, community, conditions, gear, photos, recommend, regs, spots, trips, users, waters, weather
-from .services import species_icons
+from .services import photo_store, species_icons
 
 logging.basicConfig(level=getattr(logging, config.LOG_LEVEL.upper(), logging.INFO))
 log = logging.getLogger(__name__)
@@ -32,6 +39,19 @@ async def lifespan(app: FastAPI):
     except OSError:
         log.warning("cannot create photo dir %s — uploads will fail with a clear error",
                     config.PHOTO_DIR)
+    # Startup reconciliation: remove photo files left behind when a crash hit
+    # between the row-delete commit and the file unlink (or the DB was wiped
+    # but the volume survived). Best-effort — a hiccup here must not block boot.
+    try:
+        conn = db.connect()
+        try:
+            orphans = photo_store.reconcile_orphan_photos(conn)
+            if orphans:
+                log.info("photo reconciliation removed %d orphan file(s)", orphans)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 — boot must not die on a photo sweep
+        log.exception("photo reconciliation failed — continuing")
     log.info("database ready at %s (tz=%s, chat_endpoint=%s)",
              config.DATABASE_PATH, config.TZ,
              "set" if config.HERMES_CHAT_ENDPOINT else "unset")
@@ -49,13 +69,27 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# LAN-friendly CORS (harmless on a trusted network; helps local dev tooling).
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# No CORS middleware on purpose: the SPA is same-origin and the API is
+# trusted-LAN-only. Cross-origin requests get no ACAO header, so they cannot
+# read responses — the port must never be exposed beyond the trusted network.
+
+
+@app.exception_handler(sqlite3.OperationalError)
+async def _db_operational_error(request: Request, exc: sqlite3.OperationalError):
+    """Friendly 503 for SQLite lock/contention instead of a bare 500.
+
+    busy_timeout (config.BUSY_TIMEOUT_MS) absorbs ordinary contention; this
+    fires only when a writer is STILL holding the lock after the wait —
+    a retryable condition, and the client should be told exactly that.
+    """
+    log.warning("sqlite operational error on %s %s: %s",
+                request.method, request.url.path, exc)
+    detail = (
+        "database busy — please retry in a moment"
+        if "locked" in str(exc) or "busy" in str(exc)
+        else "temporary database error — please retry"
+    )
+    return JSONResponse({"detail": detail}, status_code=503)
 
 app.include_router(users.router)
 app.include_router(waters.router)
