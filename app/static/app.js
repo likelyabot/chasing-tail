@@ -8,10 +8,15 @@ let USERS = [];
 let WATERS = [];
 
 // ---------- tabs ----------
-$$("#tabs button").forEach((btn) =>
+// Both navs (header #tabs + mobile #tabs-mobile) carry the .tabs class, so
+// ONE handler covers both and the active state is synced across every tab
+// button (task t_30aaeeba).
+$$(".tabs button").forEach((btn) =>
   btn.addEventListener("click", () => {
-    $$("#tabs button").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
+    // Toggle (not remove+add-one) so BOTH navs agree on the active tab —
+    // a viewport crossing 720px swaps which nav is visible, and the newly
+    // visible one must already show the right highlight.
+    $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === btn.dataset.tab));
     $$(".tab").forEach((t) => t.classList.add("hidden"));
     $("#tab-" + btn.dataset.tab).classList.remove("hidden");
     if (btn.dataset.tab === "plan") loadPlan();
@@ -68,6 +73,28 @@ async function api(path, opts = {}) {
     } catch (_) { /* opaque path — nothing to invalidate */ }
   }
   return r.status === 204 ? null : r.json();
+}
+
+// ---------- inline errors (task t_30aaeeba) ----------
+// The app previously reported failures with blocking native dialogs, which
+// froze the UI while the error sat on screen (worst on phones: a modal over
+// a touch screen, unusable in glare). Failures now render inline where the
+// action happened — the same pattern the Plan tab already used
+// ("Planning failed: …"): a .err div beside the failing control. Messages
+// auto-clear after a few seconds so a stale error can't be mistaken for
+// current state; role=alert surfaces them to screen readers.
+const INLINE_ERR_MS = 6000;
+function inlineError(host, msg) {
+  const el = document.createElement("div");
+  el.className = "err inline-err";
+  el.setAttribute("role", "alert");
+  el.textContent = msg;
+  const box = typeof host === "string" ? $(host) : host;
+  if (!box) { console.error("[inline-error]", msg); return; }
+  if (box.hidden) box.hidden = false;
+  box.prepend(el);
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  setTimeout(() => el.remove(), INLINE_ERR_MS);
 }
 
 // ---------- PWA: service worker + connectivity banner ----------
@@ -484,20 +511,20 @@ $("#trip-list").addEventListener("click", async (e) => {
       form.setAttribute("hidden", "");
       form.querySelectorAll("input").forEach((i) => (i.value = i.type === "number" ? "1" : ""));
       await renderCatches(body.trip_id);
-    } catch (err) { alert("Failed: " + err.message); }
+    } catch (err) { inlineError(form, "Failed to log catch: " + err.message); }
   } else if (t.dataset.delcatch) {
     try {
       const id = t.dataset.delcatch;
       const tripId = t.closest(".trip").dataset.trip;
       await api(`/api/catches/${id}`, { method: "DELETE" });
       await renderCatches(tripId);
-    } catch (err) { alert("Failed: " + err.message); }
+    } catch (err) { inlineError(t.closest(".trip"), "Failed to delete catch: " + err.message); }
   } else if (t.dataset.deltrip) {
     if (confirm("Delete this trip and all its catches?")) {
       try {
         await api(`/api/trips/${t.dataset.deltrip}`, { method: "DELETE" });
         await loadTrips();
-      } catch (err) { alert("Failed: " + err.message); }
+      } catch (err) { inlineError(t.closest(".trip"), "Failed to delete trip: " + err.message); }
     }
   } else if (t.dataset.photonew) {
     const inp = $(`[data-photoinput="${t.dataset.photonew}"]`);
@@ -527,7 +554,7 @@ $("#trip-list").addEventListener("click", async (e) => {
       purgePlanCache(trip.id);  // water/date may have changed — stale plan is useless
       purgeBriefCache(trip.id); // …and a stale briefing is worse
       await loadTrips();
-    } catch (err) { alert("Failed: " + err.message); }
+    } catch (err) { inlineError(t.closest(".trip"), "Failed to save trip: " + err.message); }
   } else if (t.dataset.planretry) {
     const body = t.closest("details:not(.briefing)")?.querySelector(".plan-body");
     if (body) loadPlanFor(body);
@@ -817,7 +844,7 @@ $("#trip-form").addEventListener("submit", async (e) => {
     await api("/api/trips", { method: "POST", body: JSON.stringify(body) });
     $("#tf-species").value = ""; $("#tf-notes").value = "";
     await loadTrips();
-  } catch (err) { alert("Failed: " + err.message); }
+  } catch (err) { inlineError($("#trip-form"), "Failed to add trip: " + err.message); }
 });
 
 // Photo uploads: hidden <input type=file> per trip card (opened by the 📷
@@ -894,7 +921,8 @@ async function uploadPhotos(tripId, files) {
       // the trips family — drop it so renderPhotos() below sees the upload.
       invalidateApiFamily("/api/trips");
     } catch (err) {
-      alert(`Photo "${file.name}" failed: ${err.message}`);
+      inlineError($(`[data-trip="${tripId}"]`) || document.body,
+        `Photo "${file.name}" failed: ${err.message}`);
     }
   }
   if (ok) await renderPhotos(tripId);
@@ -944,7 +972,7 @@ function openLightbox(url, photoId, tripId) {
         await api(`/api/photos/${id}`, { method: "DELETE" });
         closeLightbox();
         if (tid) renderPhotos(parseInt(tid, 10));
-      } catch (err) { alert("Failed: " + err.message); }
+      } catch (err) { inlineError($(".lightbox-bar"), "Failed to delete photo: " + err.message); }
     });
   }
   const img = $("#lightbox-img");
@@ -1344,7 +1372,7 @@ async function addSpotAt(lat, lon, name, notes) {
     });
     setMapAdding(false);
     await renderMapSpots();
-  } catch (err) { alert("Failed: " + err.message); }
+  } catch (err) { inlineError($("#mp-note"), "Failed to add spot: " + err.message); }
 }
 
 function openMapForWater(slug) {
@@ -1352,7 +1380,7 @@ function openMapForWater(slug) {
     const sel = $("#mp-water");
     if (sel && [...sel.options].some((o) => o.value === slug)) sel.value = slug;
   }
-  const btn = $('#tabs button[data-tab="map"]');
+  const btn = $('.tabs button[data-tab="map"]');
   if (btn) btn.click(); // tab handler runs loadMapView()
 }
 
@@ -1401,13 +1429,13 @@ $("#mp-list").addEventListener("click", async (e) => {
         body: JSON.stringify({ name: name.trim(), notes: notes || null }),
       });
       await renderMapSpots();
-    } catch (err) { alert("Failed: " + err.message); }
+    } catch (err) { inlineError(t.closest(".card"), "Failed to update spot: " + err.message); }
   } else if (t.dataset.delspot) {
     if (!confirm("Delete this spot?")) return;
     try {
       await api(`/api/spots/${t.dataset.delspot}`, { method: "DELETE" });
       await renderMapSpots();
-    } catch (err) { alert("Failed: " + err.message); }
+    } catch (err) { inlineError(t.closest(".card"), "Failed to delete spot: " + err.message); }
   }
 });
 
@@ -1437,27 +1465,52 @@ $("#plan-form").addEventListener("submit", async (e) => {
   try {
     const p = await api("/api/recommend?" + q.toString());
     if (gen !== planGeneration) return;
+    // Structured plan output (task t_30aaeeba): the old layout dumped hard
+    // data (rod/lure/line/limits) and narrative (tips) into one flat bullet
+    // list per species. Now four labelled sections in reading order —
+    // targets → conditions → gear → limits — narrative rides under its
+    // target, hard data is separated out, and limits get their own section.
+    const gearItems = [];
+    p.suggestions.forEach((s) => {
+      const bits = [];
+      if (s.rod) bits.push(`<div class="plan-gear-line"><span class="plan-label">Rod</span> ${esc(s.rod)}</div>`);
+      (s.lures || []).forEach((l) => bits.push(`<div class="plan-gear-line"><span class="plan-label">Lure</span> ${esc(l)}</div>`));
+      if (s.lines) bits.push(`<div class="plan-gear-line"><span class="plan-label">Line</span> ${esc(s.lines)}</div>`);
+      if (bits.length) gearItems.push(`<div class="plan-item"><div class="plan-item-name">${spriteImg(s.species)}${esc(s.species)}</div>${bits.join("")}</div>`);
+    });
+    const limitItems = [];
+    p.suggestions.forEach((s) => {
+      if (!s.limits) return;
+      limitItems.push(`<div class="plan-item"><div class="plan-item-name">${spriteImg(s.species)}${esc(s.species)}</div>
+        <div class="plan-gear-line"><span class="plan-label">Limit</span> ${esc(s.limits)}${s.limits_authority ? ` <span class="meta">(${esc(s.limits_authority)})</span>` : ""}</div></div>`);
+    });
+    if (p.regs && p.regs.special_regs) {
+      limitItems.push(`<div class="plan-item"><div class="plan-item-name">Special regs</div><div class="plan-gear-line">${esc(p.regs.special_regs)}</div></div>`);
+    }
     box.innerHTML = `
       <div class="kayak ${esc(p.kayak.level)}">
         <span class="flag">${esc(p.kayak.flag)}</span> — ${esc(p.kayak.reason)}
       </div>
-      ${p.suggestions.map((s, i) => `
-        <div class="card sugg">
-          <h3>${i + 1}. ${spriteImg(s.species)}${esc(s.species)} <span class="chip planned">${esc(s.activity)}</span>${s.winter_focus ? ' <span class="chip planned">winter focus</span>' : ""}</h3>
-          <div class="meta">${esc(s.rod || "")}</div>
-          <ul>
-            ${s.limits ? `<li><strong>Limits:</strong> ${esc(s.limits)}${s.limits_authority ? ` <span class="meta">(${esc(s.limits_authority)})</span>` : ""}</li>` : ""}
-            ${(s.lures || []).map((l) => `<li><strong>Lure:</strong> ${esc(l)}</li>`).join("")}
-            ${s.lines ? `<li><strong>Line:</strong> ${esc(s.lines)}</li>` : ""}
-            ${(s.tips || []).map((t) => `<li>${esc(t)}</li>`).join("")}
-          </ul>
-        </div>`).join("")}
-      <div class="card">
-        <h3 style="margin-top:0">Conditions</h3>
-        <ul style="color:var(--dim);font-size:.9rem;padding-left:20px;margin:6px 0">
-          ${p.weather_notes.map((n) => `<li>${esc(n)}</li>`).join("")}
-        </ul>
+      <div class="card plan-sec">
+        <h3>🎯 Targets</h3>
+        ${p.suggestions.map((s, i) => `
+          <div class="plan-item">
+            <div class="plan-item-name">${i + 1}. ${spriteImg(s.species)}${esc(s.species)} <span class="chip planned">${esc(s.activity)}</span>${s.winter_focus ? ' <span class="chip planned">winter focus</span>' : ""}</div>
+            ${(s.tips || []).map((t) => `<div class="plan-tip">💡 ${esc(t)}</div>`).join("")}
+          </div>`).join("") || `<div class="meta">Nothing in season for that date.</div>`}
+      </div>
+      <div class="card plan-sec">
+        <h3>🌦 Conditions</h3>
+        <ul class="plan-conds">${p.weather_notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
         <div class="meta">Engine: ${esc(p.engine)} · live weather: ${p.weather_live ? "yes" : "no"}</div>
+      </div>
+      <div class="card plan-sec">
+        <h3>🎒 Gear</h3>
+        ${gearItems.join("") || `<div class="meta">No gear recommendations on file.</div>`}
+      </div>
+      <div class="card plan-sec">
+        <h3>⚖️ Limits</h3>
+        ${limitItems.join("") || `<div class="meta">No limits on file for the suggested targets.</div>`}
       </div>
       ${planContextHtml(p)}`;
     // Dismissible live-conditions alerts strip atop the plan (best-effort).
@@ -2002,7 +2055,7 @@ $("#fb-batches").addEventListener("click", async (e) => {
     $("#fb-summary").textContent = "Batch removed.";
     await loadFbImports();
   } catch (err) {
-    alert("Failed: " + err.message);
+    $("#fb-summary").textContent = "Batch removal failed: " + err.message;
   }
 });
 

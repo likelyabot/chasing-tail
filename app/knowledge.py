@@ -711,7 +711,7 @@ KAYAK_RULES = {
 # ---------------------------------------------------------------------------
 TACTICS = {
     "rainbow trout": {
-        "rod": "Dobyns CL693SF + Shimano Sahara 2500J (light spinning)",
+        "rod": "Dobyns CL693SF + Penn Sahara 2500J (light spinning)",
         "lures": ["Panther Martin spinner #2-3", "small spoon (silver/gold)",
                    "trout bug / jig", "wacky worm (chartreuse/pink)"],
         "lines": "4-8 lb mono or fluoro; 10-15 lb braid + fluoro leader in rivers",
@@ -722,7 +722,7 @@ TACTICS = {
         ],
     },
     "brown trout": {
-        "rod": "Dobyns CL693SF + Shimano Sahara 2500J (light spinning)",
+        "rod": "Dobyns CL693SF + Penn Sahara 2500J (light spinning)",
         "lures": ["small spoon", "Panther Martin #2", "trout bug / jig"],
         "lines": "4-8 lb fluoro",
         "tips": [
@@ -741,7 +741,7 @@ TACTICS = {
         ],
     },
     "crappie": {
-        "rod": "Dobyns CL693SF + Shimano Sahara 2500J (light spinning)",
+        "rod": "Dobyns CL693SF + Penn Sahara 2500J (light spinning)",
         "lures": ["trout bug / small jig tipped with minnow", "tiny spoon"],
         "lines": "4-6 lb mono/fluoro",
         "tips": [
@@ -750,7 +750,7 @@ TACTICS = {
         ],
     },
     "bluegill": {
-        "rod": "Dobyns CL693SF + Shimano Sahara 2500J (light spinning)",
+        "rod": "Dobyns CL693SF + Penn Sahara 2500J (light spinning)",
         "lures": ["trout bug / small jig", "tiny spoon"],
         "lines": "4-6 lb mono",
         "tips": ["Shallow grass lines and points; spring spawn is the window."],
@@ -765,7 +765,7 @@ TACTICS = {
         ],
     },
     "white bass": {
-        "rod": "Dobyns CL693SF + Shimano Sahara 2500J (light spinning)",
+        "rod": "Dobyns CL693SF + Penn Sahara 2500J (light spinning)",
         "lures": ["small spoon", "Panther Martin #2"],
         "lines": "6-10 lb fluoro",
         "tips": ["Schools in cold water — locate them, then work the edge."],
@@ -805,7 +805,7 @@ TACTICS = {
         "tips": ["Follow bait balls and current breaks; February-May window."],
     },
     "kokanee": {
-        "rod": "Dobyns CL693SF + Shimano Sahara 2500J (light spinning)",
+        "rod": "Dobyns CL693SF + Penn Sahara 2500J (light spinning)",
         "lures": ["triple teaser", "wedding ring", "needlefish", "small spoon"],
         "lines": "10-15 lb braid + 20 lb fluoro leader",
         "tips": [

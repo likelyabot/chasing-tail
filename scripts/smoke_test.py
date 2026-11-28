@@ -113,6 +113,20 @@ Verifies the acceptance criteria:
       - deterministic GO/CAUTION verdict in the briefing, consistent with
         its own signals (kayak level + severe-wind band + high flow +
         road contingency); UI renders the verdict line + unknown kayak badge
+  19. frontend polish (task t_30aaeeba):
+      - mobile: bottom tab bar on <=720px (header nav hidden, one .tabs
+        handler syncing both), all touch targets >=44px, de-densified
+        condition cards, secondary-text contrast raised (outdoor glare)
+      - inline errors: ZERO native alert() calls left (11 replaced);
+        inlineError helper renders .err[role=alert] beside the failing
+        control, auto-clearing; Plan tab's "Planning failed:" pattern kept
+      - gear brand: the Sahara 2500J is a PENN reel — every TACTICS rod
+        citing the Sahara and the live plan output say "Penn Sahara 2500J"
+        (no Shimano)
+      - Plan tab output structured into labelled sections in reading
+        order: targets -> conditions -> gear -> limits (narrative tips
+        under their target; hard data Rod/Lure/Line/Limit separated)
+      - SW CT_VERSION bumped to 5 (shell changed)
 Exit code 0 = all pass.
 """
 import base64
@@ -1542,6 +1556,149 @@ def test_trim_tier1_quickwins(BASE):
           f"(title={title!r})")
 
 
+def test_frontend_polish(BASE):
+    """19. Frontend polish (task t_30aaeeba): mobile adaptation, inline
+    errors, gear-brand consistency, structured Plan output.
+
+    Mostly static checks against the DEPLOYED shell (fetched over HTTP so
+    we verify what the container actually ships) plus one live recommend
+    call for the gear brand and a hermetic knowledge-module check.
+    """
+    def _get_text(path):
+        # req() JSON-decodes every body; static assets are plain text.
+        r = urllib.request.Request(BASE + path)
+        try:
+            with urllib.request.urlopen(r, timeout=60) as resp:
+                return resp.status, resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", "replace")
+
+    st_js, js_src = _get_text("/static/app.js")
+    st_css, css_src = _get_text("/static/style.css")
+    st_html, html_src = _get_text("/")
+    st_sw, sw_src = _get_text("/sw.js")
+    check("polish: shell assets served (app.js / style.css / index / sw)",
+          st_js == 200 and st_css == 200 and st_html == 200 and st_sw == 200
+          and isinstance(js_src, str) and isinstance(css_src, str)
+          and isinstance(html_src, str) and isinstance(sw_src, str),
+          f"(sts={st_js},{st_css},{st_html},{st_sw})")
+    js_src = js_src or ""
+    css_src = css_src or ""
+    html_src = html_src or ""
+    sw_src = sw_src or ""
+
+    # --- inline errors (11 blocking native dialogs replaced) -----------------
+    m_alert = re.search(r"(?<![A-Za-z_$])alert\s*\(", js_src)
+    check("errors: zero native alert() calls left in app.js",
+          m_alert is None,
+          f"(found at offset {m_alert.start() if m_alert else '?'})")
+    check("errors: inlineError helper renders .err[role=alert] inline",
+          "function inlineError(" in js_src
+          and 'el.className = "err inline-err"' in js_src
+          and 'el.setAttribute("role", "alert")' in js_src)
+    for frag in (
+        '"Failed to log catch: "',
+        '"Failed to delete catch: "',
+        '"Failed to delete trip: "',
+        '"Failed to save trip: "',
+        '"Failed to add trip: "',
+        'Photo "${file.name}" failed: ',
+        '"Failed to delete photo: "',
+        '"Failed to add spot: "',
+        '"Failed to update spot: "',
+        '"Failed to delete spot: "',
+        '"Batch removal failed: "',
+    ):
+        label = frag.strip('"').split(":")[0][:30]
+        check(f"errors: former alert site now inline ({label!r})", frag in js_src)
+    check("errors: Plan tab keeps its inline 'Planning failed:' pattern",
+          "Planning failed:" in js_src)
+
+    # --- mobile: bottom tab bar + 44px touch targets --------------------------
+    m_mob = re.search(r'<nav id="tabs-mobile"[^>]*>(.*?)</nav>', html_src, re.S)
+    mob_btns = re.findall(r'data-tab="(\w+)"', m_mob.group(1)) if m_mob else []
+    check("mobile: bottom tab bar carries all 5 tabs",
+          m_mob is not None and mob_btns == ["trips", "plan", "map", "weather", "gear"],
+          f"(buttons={mob_btns})")
+    check("mobile: header nav + bottom bar share .tabs (one handler, synced)",
+          '<nav id="tabs" class="tabs"' in html_src and '$$(".tabs button")' in js_src)
+    check("mobile: 44px touch-target rules in the <=720px media query",
+          "@media (max-width: 720px)" in css_src and "min-height: 44px" in css_src)
+
+    # --- contrast: secondary text raised for outdoor glare --------------------
+    def _wcag_lum(hexc):
+        hexc = hexc.lstrip("#")
+        rgb = [int(hexc[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+               for c in rgb]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    def _ratio(a, b):
+        la, lb = sorted((_wcag_lum(a), _wcag_lum(b)), reverse=True)
+        return (la + 0.05) / (lb + 0.05)
+
+    m_dim = re.search(r"--dim:\s*(#[0-9a-fA-F]{6})", css_src)
+    m_panel = re.search(r"--panel:\s*(#[0-9a-fA-F]{6})", css_src)
+    check("contrast: --dim/--panel parse from the stylesheet",
+          bool(m_dim and m_panel),
+          f"(dim={m_dim.group(1) if m_dim else None} "
+          f"panel={m_panel.group(1) if m_panel else None})")
+    if m_dim and m_panel:
+        r_new = _ratio(m_dim.group(1), m_panel.group(1))
+        r_old = _ratio("#8fa398", m_panel.group(1))
+        check("contrast: secondary text raised above the old 6.2:1 baseline",
+              r_new > 7.0 and r_new > r_old,
+              f"(new={r_new:.2f}:1 old={r_old:.2f}:1)")
+
+    # --- gear brand: the Sahara 2500J is a PENN reel --------------------------
+    from app import knowledge  # pure data module (stdlib only)
+    shimano_hits = [sp for sp, t in knowledge.TACTICS.items()
+                    if "shimano" in (t.get("rod") or "").lower()]
+    check("gear-brand: no Shimano in any TACTICS rod",
+          not shimano_hits, f"(offenders={shimano_hits})")
+    rods = [t.get("rod") or "" for t in knowledge.TACTICS.values()]
+    sahara_rods = [r for r in rods if "sahara" in r.lower()]
+    check("gear-brand: every TACTICS rod citing the Sahara says 'Penn Sahara 2500J'",
+          bool(sahara_rods) and all("Penn Sahara 2500J" in r for r in sahara_rods),
+          f"(sahara rods={sahara_rods!r:.200})")
+    check("gear-brand: gear-library reel is 'Penn Sahara 2500J'",
+          any(r.get("name") == "Penn Sahara 2500J"
+              for r in knowledge.GEAR["reels"]))
+    st, rec = req("GET", "/api/recommend?water_slug=collins-lake"
+                  "&date=2026-12-19&live_weather=false")
+    rec_body = as_dict(rec)
+    rec_txt = json.dumps(rec_body)
+    sug_rods = [s.get("rod") or "" for s in rec_body.get("suggestions", [])]
+    check("gear-brand: live plan output says 'Penn Sahara 2500J' (no Shimano)",
+          st == 200 and any("Penn Sahara 2500J" in r for r in sug_rods)
+          and "Shimano" not in rec_txt,
+          f"(st={st} rods={sug_rods!r:.160})")
+
+    # --- Plan tab: structured sections targets->conditions->gear->limits ------
+    i_start = js_src.find('#plan-form").addEventListener("submit"')
+    i_end = js_src.find("// ---------- plan: dossier-sourced context blocks")
+    window = js_src[i_start:i_end] if 0 <= i_start < i_end else ""
+    heads = {
+        "targets": re.search(r"<h3>\U0001F3AF Targets</h3>", window),
+        "conditions": re.search(r"<h3>\U0001F326(?:\uFE0F)? Conditions</h3>", window),
+        "gear": re.search(r"<h3>\U0001F392 Gear</h3>", window),
+        "limits": re.search(r"<h3>\u2696(?:\uFE0F)? Limits</h3>", window),
+    }
+    pos = [m.start() if m else -1 for m in heads.values()]
+    check("plan: all four section headings present in the Plan renderer",
+          all(p >= 0 for p in pos), f"(positions={pos})")
+    check("plan: sections ordered targets -> conditions -> gear -> limits",
+          all(p >= 0 for p in pos) and pos == sorted(pos), f"(positions={pos})")
+    check("plan: old flat data-dump markup is gone (card.sugg)",
+          'class="card sugg"' not in js_src)
+    check("plan: hard data labelled (plan-label) + narrative separated (plan-tip)",
+          'class="plan-label"' in js_src and 'class="plan-tip"' in js_src)
+
+    # --- SW: shell version bumped so stale clients revalidate -----------------
+    check("sw: CT_VERSION bumped to 5 for the shell change",
+          'const CT_VERSION = "5";' in sw_src)
+
+
 def main():
     print(f"Chasing Tail(s) smoke test -> {BASE}")
 
@@ -2226,6 +2383,9 @@ def main():
 
     # 17. trim + tier-1 + quick wins (task t_ecd42a85).
     test_trim_tier1_quickwins(BASE)
+
+    # 19. frontend polish (task t_30aaeeba): mobile + inline errors + brand + plan.
+    test_frontend_polish(BASE)
 
     # 10. cleanup: delete catch + trip
     st, _ = req("DELETE", f"/api/catches/{catch_id}")

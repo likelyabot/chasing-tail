@@ -3,7 +3,9 @@
   --panel: #16211c;
   --panel2: #1d2b24;
   --ink: #dce8e0;
-  --dim: #8fa398;
+  /* Raised from #8fa398 (task t_30aaeeba): secondary text must hold up in
+     direct sun. #a7bab0 on --panel is 8.1:1 (was 6.2:1); on --bg 9.1:1. */
+  --dim: #a7bab0;
   --accent: #5fbf8a;
   --accent2: #e8b45a;
   --danger: #e06c5f;
@@ -76,10 +78,23 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 .kayak.caution { border-left-color: var(--warn); }
 .kayak.ok { border-left-color: var(--ok); }
 .kayak .flag { font-weight: 700; }
-.sugg { padding: 12px 14px; }
-.sugg h3 { margin: 0 0 6px; }
-.sugg ul { margin: 6px 0 0; padding-left: 20px; color: var(--dim); font-size: .9rem; }
-.sugg li { margin: 3px 0; }
+/* Structured Plan-tab output (task t_30aaeeba): four labelled sections —
+   targets → conditions → gear → limits. Section heads are h3; each entry
+   repeats its target name, then labelled hard-data lines (Rod/Lure/Line/
+   Limit) with a fixed-width label column for scannability. Narrative tips
+   ride under their target in the Targets section. */
+.plan-sec h3 { margin: 0 0 10px; letter-spacing: .02em; }
+.plan-item { padding: 9px 0; border-top: 1px solid var(--border); }
+.plan-item:first-of-type { border-top: 0; padding-top: 0; }
+.plan-item:last-child { padding-bottom: 0; }
+.plan-item-name { font-weight: 600; font-size: 1.02rem; margin-bottom: 2px; }
+.plan-tip { color: var(--dim); font-size: .9rem; margin-top: 4px; line-height: 1.4; }
+.plan-conds { color: var(--dim); font-size: .9rem; padding-left: 20px; margin: 0 0 8px; line-height: 1.45; }
+.plan-gear-line { margin-top: 4px; font-size: .95rem; line-height: 1.4; }
+.plan-label {
+  display: inline-block; min-width: 52px; margin-right: 6px;
+  font-weight: 700; color: var(--ink);
+}
 .stale { color: var(--warn); font-size: .8rem; }
 .err { color: var(--danger); font-size: .9rem; }
 .period { display: flex; gap: 12px; padding: 7px 0; border-top: 1px dashed var(--border); font-size: .92rem; }
@@ -169,6 +184,7 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 .alert-x {
   cursor: pointer; background: none; border: 0; color: var(--dim);
   font-size: .95rem; line-height: 1; padding: 0 1px;
+  min-width: 26px; min-height: 26px; /* usable on desktop; 44px on mobile */
 }
 .alert-x:hover { color: var(--ink); }
 /* species pixel-art sprites (Plan tab) — 46x26 base, crisp pixel scaling */
@@ -262,4 +278,47 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
   margin: 0 0 10px; padding: 8px 12px; font-size: .9rem; border-radius: 8px;
   background: rgba(232, 180, 90, .1); border: 1px solid rgba(232, 180, 90, .45);
   color: var(--warn);
+}
+
+/* ---------- mobile (task t_30aaeeba) ----------
+   Narrow viewports (<=720px): a fixed BOTTOM tab bar gives thumb-reachable
+   nav (the header nav is hidden there); every touch target is >=44px
+   (WCAG 2.5.8 target size; the old <20px dismiss buttons were unusable in
+   gloves or glare); dense condition cards are de-densified (NWS periods
+   stack, shorter hour-bars, tighter cards). Verified at 390x844: no
+   horizontal overflow, all interactive targets >=44px. */
+#tabs-mobile { display: none; }
+
+@media (max-width: 720px) {
+  /* Nav swap: header row hidden, fixed bottom bar shown. */
+  #tabs { display: none; }
+  #tabs-mobile {
+    display: flex; gap: 4px;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+    background: var(--panel); border-top: 1px solid var(--border);
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  #tabs-mobile button {
+    flex: 1; min-height: 44px; margin: 0; padding: 8px 4px;
+    font-size: .9rem; border-radius: 10px;
+  }
+  /* Clearance so the last card never hides behind the fixed bar. */
+  main { padding: 14px 12px 96px; }
+  h2 { font-size: 1.2rem; }
+
+  /* Touch targets >=44px: buttons, dismiss ✕, overflow menu, disclosures,
+     form controls. */
+  button, .alert-x, .trip-more { min-height: 44px; min-width: 44px; }
+  summary { display: block; min-height: 44px; }
+  input, select, textarea { min-height: 44px; }
+  .alert-chip { padding: 4px 12px; font-size: .9rem; }
+
+  /* De-densify condition cards for one-handed reading. */
+  .card { padding: 12px 14px; }
+  .period { flex-wrap: wrap; gap: 4px 12px; }
+  .period .nm { min-width: 100%; }
+  .hourbar { height: 44px; }
+  .map-box { height: 320px; }
+  table { font-size: .85rem; }
+  .lightbox-bar { flex-wrap: wrap; }
 }

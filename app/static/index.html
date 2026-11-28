@@ -25,7 +25,10 @@
 <div id="net-banner" class="net-banner" hidden></div>
 <header>
   <div class="brand"><img class="brand-logo" src="/favicon.svg" alt="" aria-hidden="true" width="26" height="26"> Chasing Tail(s) <span class="sub">LAN trip planner</span></div>
-  <nav id="tabs">
+  <!-- class="tabs": the header nav AND the mobile bottom bar share this
+       class so app.js binds one handler to both and keeps the active state
+       synced across them (task t_30aaeeba). -->
+  <nav id="tabs" class="tabs" aria-label="Primary">
     <button data-tab="trips" class="active">Trips</button>
     <button data-tab="plan">Plan</button>
     <button data-tab="map">Map</button>
@@ -126,6 +129,17 @@
   </section>
 
 </main>
+<!-- Mobile bottom tab bar (task t_30aaeeba): thumb-reachable nav on narrow
+     viewports (<=720px) — the header nav is hidden there. Hidden on
+     desktop; app.js treats both navs identically via the shared .tabs class.
+     Safe-area padding keeps the bar clear of the phone home-indicator. -->
+<nav id="tabs-mobile" class="tabs" aria-label="Primary">
+  <button data-tab="trips" class="active">Trips</button>
+  <button data-tab="plan">Plan</button>
+  <button data-tab="map">Map</button>
+  <button data-tab="weather">Weather</button>
+  <button data-tab="gear">Gear</button>
+</nav>
 <!-- Leaflet BEFORE app.js: the map tab checks `typeof L === "undefined"` at
      render time, so a failed CDN load simply flips the map to its offline
      text-list fallback instead of throwing. -->

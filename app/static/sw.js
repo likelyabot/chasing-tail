@@ -36,7 +36,9 @@
  */
 "use strict";
 
-const CT_VERSION = "4";
+// Bump whenever the shell changes (index.html / app.js / style.css /
+// sw.js): stale clients keep serving the OLD shell until this changes.
+const CT_VERSION = "5";
 const SHELL_CACHE = `ct-shell-${CT_VERSION}`;
 const RUNTIME_CACHE = `ct-runtime-${CT_VERSION}`;
 const CURRENT_CACHES = [SHELL_CACHE, RUNTIME_CACHE];
