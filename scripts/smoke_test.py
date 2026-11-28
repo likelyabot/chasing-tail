@@ -90,6 +90,29 @@ Verifies the acceptance criteria:
         water-name label; "Focus water" reframes via the same framer
       - quick wins: forecast chips render the unit from the API's tempUnit
         field (FE/BE contract), page <title> is proper (no horse emoji)
+  18. engine logic + verified data corrections + GO/NO-GO (task t_2da2286a):
+      - every water's winter focus is a machine-readable species key that
+        matches >=1 of its species (Loon's dead prose-focus path is gone)
+      - Loon Dec: residual rainbow trout ranks FIRST (ranking no longer
+        inverted by kokanee)
+      - curve shapes: steelhead Jan–Mar prime / Nov–Dec early-run (2) /
+        Aug–Oct entry (1); chinook Aug–Oct reopened window (2) / Nov–Dec prime
+      - kayak gate anchored to the TRIP DATE's daylight window; a trip beyond
+        the forecast horizon says "outside forecast window — check closer to
+        launch" (level unknown); past dates use the last-known snapshot
+      - NBB low-reservoir rule fires on baseline-relative drawdown (>15 ft
+        below the ~1,875 ft late-autumn baseline, or >=15 ft over 30 days) —
+        the normal winter pool is SUPPRESSED (no more every-winter-day alarm)
+      - regs/data: chinook SPLIT season (Aug 1–Oct 31 AND Nov 1–Dec 31),
+        sturgeon season windows (Oct 1–Jun 30 downstream / Oct 1–Dec 31
+        upstream, tributaries closed) + report card, steelhead card "all
+        year" stands (no unverified date window), Keswick closure relocated
+        to an upstream-reach note, NBB access = NE of Marysville (~27 mi),
+        Collins creek = Dry Creek (alias French Dry Creek), no "nonresident
+        trout endorsement" reference anywhere
+      - deterministic GO/CAUTION verdict in the briefing, consistent with
+        its own signals (kayak level + severe-wind band + high flow +
+        road contingency); UI renders the verdict line + unknown kayak badge
 Exit code 0 = all pass.
 """
 import base64
@@ -485,18 +508,44 @@ def run_gear_rules_hermetic():
           and "kayak safety (PFD, bilge pump)" not in loon_names,
           f"(got {sorted(loon_names)})")
 
+    # NBB low-reservoir rule (task t_2da2286a): fires on drawdown RELATIVE
+    # TO THE LATE-AUTUMN BASELINE (~1,875 ft; USACE 1,874.95 ft, 2026-11-23),
+    # NOT on absolute level below full pool — the old rule alarmed every
+    # winter day because the normal winter pool sits at ~1,875 ft.
     nbb_low = {**storm["weather"], "temp_min_f": 55.0, "wind_peak_mph": 5.0,
                "precip_prob_max_pct": 10}
-    nbb = {"weather": nbb_low,
-           "water_level": {"value": 1874.9, "unit": "ft", "label": "Pool stage"},
-           "flow": None}
-    nbb_items = gear_rules.derive_conditional_gear("new-bullards-bar", nbb)
+    nbb_winter = {"weather": nbb_low,
+                  "water_level": {"value": 1874.9, "unit": "ft", "label": "Pool stage"},
+                  "flow": None}
+    check("gear-rules: NBB normal winter pool (~1,875 ft) -> SUPPRESSED (no false alarm)",
+          gear_rules.derive_conditional_gear("new-bullards-bar", nbb_winter) == [],
+          "(expected empty — normal winter band)")
+    nbb_deep = {"weather": nbb_low,
+                "water_level": {"value": 1850.0, "unit": "ft", "label": "Pool stage"},
+                "flow": None}
+    nbb_items = gear_rules.derive_conditional_gear("new-bullards-bar", nbb_deep)
     nbb_names = {i["item"] for i in nbb_items}
-    check("gear-rules: NBB below normal pool -> waders/access caution",
+    check("gear-rules: NBB >15 ft below late-autumn baseline -> waders/access caution",
           "waders / access caution" in nbb_names and len(nbb_items) == 1,
           f"(got {sorted(nbb_names)})")
-    check("gear-rules: NBB reason cites the 1,900 ft normal pool",
-          any("1,900" in i["reason"] for i in nbb_items), f"(got {[i['reason'] for i in nbb_items]})")
+    check("gear-rules: NBB reason cites the ~1,875 ft late-autumn baseline",
+          any("1,875" in i["reason"] for i in nbb_items),
+          f"(got {[i['reason'] for i in nbb_items]})")
+    nbb_edge = {"weather": nbb_low,
+                "water_level": {"value": 1860.0, "unit": "ft", "label": "Pool stage"},
+                "flow": None}
+    check("gear-rules: NBB exactly 15 ft below baseline -> no item (strict >)",
+          gear_rules.derive_conditional_gear("new-bullards-bar", nbb_edge) == [],
+          "(expected empty at the boundary)")
+    nbb_delta = {"weather": nbb_low,
+                 "water_level": {"value": 1870.0, "unit": "ft", "label": "Pool stage",
+                                 "delta_30d_ft": -20.0},
+                 "flow": None}
+    nbb_d_items = gear_rules.derive_conditional_gear("new-bullards-bar", nbb_delta)
+    check("gear-rules: NBB rapid 30-day drawdown (-20 ft) fires even inside the winter band",
+          [i["item"] for i in nbb_d_items] == ["waders / access caution"]
+          and any("30 days" in i["reason"] for i in nbb_d_items),
+          f"(got {[(i['item'], i['reason']) for i in nbb_d_items]})")
     nbb_high = {"weather": nbb_low,
                 "water_level": {"value": 1905.0, "unit": "ft", "label": "Pool stage"},
                 "flow": None}
@@ -540,6 +589,178 @@ def run_gear_rules_hermetic():
     check("gear-rules: exactly 50% rain prob fires rain item (inclusive)",
           [i["item"] for i in gear_rules.derive_conditional_gear("collins-lake", b_rain)]
           == ["rain jacket / dry bags"], "(expected rain item only)")
+
+
+def run_engine_logic_hermetic():
+    """Engine logic + verified data corrections (task t_2da2286a).
+
+    Direct imports (no server, no network): winter-focus integrity + Loon
+    ranking, curve shapes, kayak-gate trip-date anchoring, the deterministic
+    GO/CAUTION verdict, and the verified data corrections (regression
+    guards against re-introduction).
+    """
+    from datetime import date, timedelta
+
+    from app.knowledge import (REGS, SPECIES_BY_WATER_MONTH,
+                               WINTER_TARGETING, WATER_SEEDS)
+    from app.services import briefing as brief
+    from app.services import recommend as rec
+
+    # --- (1) every water's winter focus is a machine-readable species key
+    # that matches >=1 of the water's species. Loon's former prose focus
+    # ("CONDITIONAL — residual trout / kokanee") matched NOTHING — dead path.
+    for slug, winter in WINTER_TARGETING.items():
+        species = set(SPECIES_BY_WATER_MONTH.get(slug, {}))
+        check(f"winter focus: {slug} focus '{winter.get('focus')}' matches a species",
+              winter.get("focus") in species,
+              f"(species={sorted(species)})")
+
+    # Loon's ranking is no longer inverted: residual rainbow trout leads
+    # kokanee in winter (the dead boost let kokanee's curve win).
+    loon_plan = rec.recommend("loon-lake", "2026-12-15", None, None, None, gear={})
+    sugg = loon_plan.get("suggestions", [])
+    top = sugg[0] if sugg else {}
+    check("Loon Dec: residual rainbow trout ranks FIRST (winter focus revived)",
+          top.get("species") == "rainbow trout" and top.get("winter_focus") is True,
+          f"(top={top.get('species')} winter_focus={top.get('winter_focus')})")
+    check("Loon Dec: kokanee present but unboosted",
+          any(s.get("species") == "kokanee" and not s.get("winter_focus") for s in sugg),
+          f"(got {[(s['species'], s.get('winter_focus')) for s in sugg]})")
+
+    # --- (2) curve shapes (verified 2026-11-28, corrections sheet) ---------
+    sac = SPECIES_BY_WATER_MONTH["sacramento-river-westport"]
+    check("curves: every water carries 12 monthly values per species",
+          all(len(c) == 12 for w in SPECIES_BY_WATER_MONTH.values() for c in w.values()),
+          "(some curve is not 12-element)")
+    check("curves: steelhead Jan–Mar prime, Nov/Dec early-run (2), Aug–Oct entry (1)",
+          sac["steelhead"] == [3, 3, 3, 2, 0, 0, 0, 1, 1, 1, 2, 2],
+          f"(got {sac['steelhead']})")
+    check("curves: chinook Aug–Oct reopened window (2), Nov–Dec prime (3)",
+          sac["chinook salmon"] == [0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 3, 3],
+          f"(got {sac['chinook salmon']})")
+
+    # --- (3) kayak gate anchors the wind window to the TRIP DATE -----------
+    today = date.today()
+    d2 = today + timedelta(days=2)
+    d_past = today - timedelta(days=3)
+    d_far = today + timedelta(days=5)
+    times, winds, gusts = [], [], []
+    for d in (today, today + timedelta(days=1), d2):
+        for hh in range(24):
+            times.append(f"{d.isoformat()}T{hh:02d}:00")
+            winds.append(22.0 if d == d2 else 3.0)
+            gusts.append(30.0 if d == d2 else 5.0)
+    fx = {"hourly": {"time": times, "wind_speed_10m": winds, "wind_gusts_10m": gusts}}
+
+    g_now = rec.kayak_gate("collins-lake", fx)
+    check("kayak gate: no date -> legacy first-24h window (calm today -> ok)",
+          g_now["level"] == "ok", f"(got {g_now})")
+    g_trip = rec.kayak_gate("collins-lake", fx, date_str=d2.isoformat())
+    check("kayak gate: trip date +2d (22 mph that day) -> caution (NOT today's calm)",
+          g_trip["level"] == "caution", f"(got {g_trip})")
+    g_today = rec.kayak_gate("collins-lake", fx, date_str=today.isoformat())
+    check("kayak gate: trip date = today (calm) -> ok",
+          g_today["level"] == "ok", f"(got {g_today})")
+    g_far = rec.kayak_gate("collins-lake", fx, date_str=d_far.isoformat())
+    check("kayak gate: trip beyond forecast horizon -> unknown + explicit note",
+          g_far["level"] == "unknown" and g_far["allowed"] is True
+          and "outside forecast window" in g_far["reason"].lower()
+          and "check closer to launch" in g_far["reason"].lower(),
+          f"(got {g_far})")
+    g_past = rec.kayak_gate("collins-lake", fx, date_str=d_past.isoformat())
+    check("kayak gate: past trip date -> last-known snapshot (legacy window, no crash)",
+          g_past["level"] in ("ok", "caution", "no") and g_past["level"] != "unknown",
+          f"(got {g_past})")
+    # Daylight slicing: 22 mph at 20:00 (post-sunset) on the trip day must
+    # NOT trip the gate when the daylight window is 07:00–17:00.
+    fx_dl = {
+        "hourly": {
+            "time": [f"{d2.isoformat()}T{hh:02d}:00" for hh in range(24)],
+            "wind_speed_10m": [22.0 if hh == 20 else 3.0 for hh in range(24)],
+            "wind_gusts_10m": [30.0 if hh == 20 else 5.0 for hh in range(24)],
+        },
+        "daily": {
+            "time": [d2.isoformat()],
+            "sunrise": [f"{d2.isoformat()}T07:00"],
+            "sunset": [f"{d2.isoformat()}T17:00"],
+        },
+    }
+    g_dl = rec.kayak_gate("collins-lake", fx_dl, date_str=d2.isoformat())
+    check("kayak gate: night-only gust outside daylight hours -> ok",
+          g_dl["level"] == "ok", f"(got {g_dl})")
+
+    # --- (4) deterministic GO/CAUTION verdict -------------------------------
+    def mk_plan(level="ok", top="chinook salmon", slug="sacramento-river-westport"):
+        return {"water_slug": slug,
+                "kayak": {"level": level, "flag": "x", "reason": "x"},
+                "suggestions": [{"species": top}]}
+    calm = {"weather": {"wind_peak_mph": 6.0}, "flow": {"value": 5800.0}}
+    v = brief.synthesize_verdict(mk_plan("ok"), calm)
+    check("verdict: calm + kayak ok -> GO with kayak OK",
+          v["level"] == "GO" and v["line"] == "GO — fish chinook salmon, kayak OK",
+          f"(got {v})")
+    v = brief.synthesize_verdict(mk_plan("no"), calm)
+    check("verdict: no-kayak water -> CAUTION shore-only",
+          v["level"] == "CAUTION" and "shore-only" in v["line"], f"(got {v})")
+    v_loon = brief.synthesize_verdict(
+        mk_plan("no", "rainbow trout", "loon-lake"), calm)
+    check("verdict: Loon (road-contingent) -> CAUTION + road check",
+          v_loon["level"] == "CAUTION" and "road" in v_loon["line"].lower(),
+          f"(got {v_loon})")
+    v_w = brief.synthesize_verdict(mk_plan("ok"),
+                                   {"weather": {"wind_peak_mph": 22.0}, "flow": None})
+    check("verdict: severe wind band (22 mph) -> CAUTION shore-only",
+          v_w["level"] == "CAUTION" and "severe wind" in v_w["line"], f"(got {v_w})")
+    v_f = brief.synthesize_verdict(mk_plan("ok"),
+                                   {"weather": {"wind_peak_mph": 6.0},
+                                    "flow": {"value": 9200.0}})
+    check("verdict: high flow (9,200 cfs) -> CAUTION shore-only",
+          v_f["level"] == "CAUTION" and "high flow" in v_f["line"], f"(got {v_f})")
+    v_u = brief.synthesize_verdict(mk_plan("unknown"), calm)
+    check("verdict: kayak unknown (outside forecast) -> GO with kayak TBD",
+          v_u["level"] == "GO" and "kayak TBD" in v_u["line"], f"(got {v_u})")
+
+    # --- (5) verified data corrections (regression guards) ------------------
+    sac_regs = REGS["sacramento-river-westport"]
+    ch = next(r for r in sac_regs["species"] if r["species"] == "chinook salmon")
+    check("regs: chinook SPLIT season Aug 1–Oct 31 AND Nov 1–Dec 31 (2026 reopening)",
+          "aug 1" in ch["season"].lower() and "oct 31" in ch["season"].lower()
+          and "nov 1" in ch["season"].lower() and "dec 31" in ch["season"].lower()
+          and ch["daily_bag"] == 2 and ch["possession"] == 4,
+          f"(got {ch['season']!r})")
+    stu = next(r for r in sac_regs["species"] if r["species"] == "sturgeon")
+    check("regs: sturgeon season windows (Oct 1–Jun 30 downstream / Oct 1–Dec 31 upstream, tributaries closed)",
+          "oct 1 – jun 30" in stu["season"].lower()
+          and "oct 1 – dec 31" in stu["season"].lower()
+          and "tributaries closed" in stu["season"].lower()
+          and "report card" in stu["conditions"].lower()
+          and stu["daily_bag"] == 0,
+          f"(got {stu['season']!r})")
+    hs = next(r for r in sac_regs["species"] if r["species"] == "hatchery steelhead")
+    check("regs: steelhead card — 'all year' season stands (CCR §5.88 has no date window)",
+          hs["season"] == "all year" and "fg 682" in hs["conditions"].lower(),
+          f"(got {hs!r:.160})")
+    kes_rows = [r for r in sac_regs["species"] if "keswick" in r["species"].lower()]
+    check("regs: Keswick closure no longer a row of the Red Bluff→Colusa reach",
+          kes_rows == [], f"(got {kes_rows!r})")
+    check("regs: Keswick represented as UPSTREAM-reach note in special_regs",
+          "keswick" in sac_regs["special_regs"].lower()
+          and "upstream" in sac_regs["special_regs"].lower()
+          and "closed" in sac_regs["special_regs"].lower()
+          and "year-round" in sac_regs["special_regs"].lower(),
+          f"(got {sac_regs['special_regs']!r:.200})")
+    seeds_by_slug = {w["slug"]: w for w in WATER_SEEDS}
+    nbb_loc = seeds_by_slug["new-bullards-bar"]["location"]
+    check("data: NBB access = NE of Marysville (~27 mi), not '~12 mi S'",
+          "ne of marysville" in nbb_loc.lower() and "12 mi" not in nbb_loc.lower(),
+          f"(got {nbb_loc!r})")
+    col_notes = seeds_by_slug["collins-lake"]["notes"]
+    check("data: Collins creek = Dry Creek (alias French Dry Creek retained)",
+          "dry creek" in col_notes.lower() and "french dry creek" in col_notes.lower(),
+          f"(got {col_notes!r:.160})")
+    check("data: no 'nonresident trout endorsement' reference anywhere in REGS",
+          "endorsement" not in json.dumps(REGS).lower(),
+          "(found endorsement in REGS)")
 
 
 def run_conditions_hermetic():
@@ -777,6 +998,22 @@ def test_briefing(base, user_id):
                   and isinstance(c.get("reason"), str) and c["reason"] for c in cond_items),
           f"(got {cond_items!r:.160})")
 
+    # Synthesized verdict (task t_2da2286a): deterministic GO/CAUTION
+    # headline present in the payload and CONSISTENT with its own signals.
+    vd = as_dict(bf).get("verdict")
+    check("briefing: verdict present (deterministic GO/CAUTION headline)",
+          isinstance(vd, dict) and vd.get("level") in ("GO", "CAUTION")
+          and isinstance(vd.get("line"), str) and vd["line"].strip()
+          and isinstance(vd.get("signals"), dict),
+          f"(got {vd!r:.200})")
+    sig = (vd or {}).get("signals") or {}
+    consistent = True
+    if vd and vd.get("level") == "CAUTION":
+        consistent = (sig.get("kayak_level") in ("no", "caution", "unknown")
+                      or sig.get("severe_wind") or sig.get("high_flow"))
+    check("briefing: CAUTION verdict is consistent with its deterministic signals",
+          consistent, f"(verdict={vd!r:.200})")
+
     # --- logged trip, past date ----------------------------------------------
     st, trip2 = req("POST", "/api/trips", {
         "user_id": user_id, "water_id": collins["id"], "date": past,
@@ -830,6 +1067,15 @@ def test_ui_wiring(base):
           ".bf-cond-item" in css_src and ".bf-cond-item .reason" in css_src
           and ".briefing-body" in css_src,
           "(briefing styles missing)")
+    # Synthesized verdict (task t_2da2286a): rendered first in the briefing
+    # panel; the "unknown" kayak level (outside forecast window) is styled.
+    check("UI: briefing renders the synthesized verdict line",
+          "bf-verdict" in js_src and "b.verdict" in js_src,
+          "(verdict render missing from app.js)")
+    check("UI: verdict styles (go/caution) + unknown kayak badge present in CSS",
+          ".bf-verdict.go" in css_src and ".bf-verdict.caution" in css_src
+          and ".kbadge.unknown" in css_src,
+          "(verdict/unknown-badge styles missing)")
 
 
 def test_photos(base, user_id):
@@ -1321,6 +1567,7 @@ def main():
     # degradation, pressure trend, alert derivation + dedupe signatures.
     run_conditions_hermetic()
     run_gear_rules_hermetic()
+    run_engine_logic_hermetic()
 
     # 1. healthz
     st, body = req("GET", "/healthz")
@@ -1533,6 +1780,13 @@ def main():
           and any("fs.usda.gov/r05/eldorado/alerts" in r for r in reminds)
           and "ice house rd" in kay.get("reason", "").lower(),
           f"(kayak={kay} reminders={reminds!r:.200})")
+    # Winter-focus fix (task t_2da2286a): Loon's ranking is no longer
+    # inverted — residual rainbow trout leads kokanee in December.
+    lsugg = as_dict(pl).get("suggestions", []) if st == 200 else []
+    check("Loon Dec: residual rainbow trout ranks FIRST (winter focus no longer dead)",
+          st == 200 and lsugg and lsugg[0].get("species") == "rainbow trout"
+          and lsugg[0].get("winter_focus") is True,
+          f"(top={lsugg[0] if lsugg else None!r:.160})")
 
     # ---- mid-December Sacramento: chinook must be the top recommendation ----
     st, ps = req("GET", "/api/recommend?water_slug=sacramento-river-westport&date=2026-12-15&live_weather=false")
@@ -1543,22 +1797,38 @@ def main():
           and "2/day" in (top.get("limits") or "") and "4 possession" in (top.get("limits") or ""),
           f"(top={top.get('species')} limits={top.get('limits')})")
     ch = reg_entry(ps, "chinook salmon") if st == 200 else None
-    check("regs: Sac chinook Nov 1 – Dec 31, 2/day, 4 possession (sec 7.40(80))",
+    check("regs: Sac chinook SPLIT season Aug 1–Oct 31 AND Nov 1–Dec 31, 2/day, 4 possession",
           st == 200 and ch and ch["daily_bag"] == 2 and ch["possession"] == 4
+          and "aug 1" in (ch["season"] or "").lower()
+          and "oct 31" in (ch["season"] or "").lower()
           and "nov 1" in (ch["season"] or "").lower() and "dec 31" in (ch["season"] or "").lower(),
           f"(got {ch})")
     hs = reg_entry(ps, "hatchery steelhead") if st == 200 else None
     check("regs: Sac hatchery steelhead all year, clipped-fin only + FG 682 card",
           st == 200 and hs and "clipped" in (hs.get("conditions") or "").lower()
-          and "FG 682" in (hs.get("conditions") or ""),
+          and "FG 682" in (hs.get("conditions") or "")
+          and (hs.get("season") or "") == "all year",
           f"(got {hs})")
-    ks = reg_entry(ps, "all fishing (keswick") if st == 200 else None
-    check("regs: Sac Keswick→650 ft CLOSED all year",
-          st == 200 and ks and "closed" in (ks["season"] or "").lower() and ks["daily_bag"] == 0,
-          f"(got {ks})")
+    # Keswick closure (task t_2da2286a): REAL but UPSTREAM of the reach —
+    # no longer a species row of the Red Bluff→Colusa reach; represented as
+    # an upstream-reach note in special_regs.
+    sac_regs_block = as_dict(as_dict(ps).get("regs"))
+    kes_rows = [r for r in (sac_regs_block.get("species") or [])
+                if "keswick" in (r.get("species") or "").lower()]
+    check("regs: Keswick closure no longer a row of the reach's species list",
+          st == 200 and kes_rows == [], f"(got {kes_rows!r})")
+    check("regs: Keswick→650 ft CLOSED all year appears as upstream-reach note",
+          st == 200 and "keswick" in (sac_regs_block.get("special_regs") or "").lower()
+          and "upstream" in (sac_regs_block.get("special_regs") or "").lower()
+          and "closed" in (sac_regs_block.get("special_regs") or "").lower(),
+          f"(got {sac_regs_block.get('special_regs')!r:.200})")
     stu = reg_entry(ps, "sturgeon") if st == 200 else None
-    check("regs: Sac sturgeon C&R only + report card",
-          st == 200 and stu and "catch & release" in (stu.get("conditions") or "").lower()
+    check("regs: Sac sturgeon season windows (Oct 1–Jun 30 downstream / Oct 1–Dec 31 upstream) + C&R + report card",
+          st == 200 and stu
+          and "oct 1 – jun 30" in (stu.get("season") or "").lower()
+          and "oct 1 – dec 31" in (stu.get("season") or "").lower()
+          and "tributaries closed" in (stu.get("season") or "").lower()
+          and "catch & release" in (stu.get("conditions") or "").lower()
           and "report card" in (stu.get("conditions") or "").lower()
           and stu["daily_bag"] == 0,
           f"(got {stu})")
@@ -1587,6 +1857,18 @@ def main():
           and gauge_sites(by_slug.get("collins-lake")) == ["11413520"]
           and gauge_sites(by_slug.get("loon-lake")) == [],
           f"(got {{{gauge_summary}}}")
+    # Data correction (task t_2da2286a): NBB access = NE of Marysville
+    # (~27 mi straight-line), not the old "~12 mi S".
+    nbb_api = as_dict(by_slug.get("new-bullards-bar"))
+    check("data: NBB location = NE of Marysville (~27 mi) per verified sheet",
+          st == 200 and "ne of marysville" in (nbb_api.get("location") or "").lower()
+          and "12 mi" not in (nbb_api.get("location") or "").lower(),
+          f"(got {nbb_api.get('location')!r})")
+    col_api = as_dict(by_slug.get("collins-lake"))
+    check("data: Collins notes cite Dry Creek (alias French Dry Creek retained)",
+          st == 200 and "dry creek" in (col_api.get("notes") or "").lower()
+          and "french dry creek" in (col_api.get("notes") or "").lower(),
+          f"(got {(col_api.get('notes') or '')!r:.160})")
 
     # ---- waters endpoint exposes map footprint (task t_3e3437bb) ----
     # Lakes carry radius_km (positive float); the river reach carries an

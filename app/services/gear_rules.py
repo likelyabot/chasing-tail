@@ -28,12 +28,31 @@ COLD_TEMP_F = 45.0
 WIND_CAUTION_MPH = KAYAK_RULES["wind_caution_mph"]
 
 #: Waters where a LOW RESERVOIR LEVEL triggers "waders / access caution":
-#: slug -> normal (full) pool elevation in feet. New Bullards Bar's full
-#: pool is 1,900 ft (USACE); late-autumn drawdown puts the lake ~25 ft
-#: below, exposing low shorelines (wading access, mudflats, boat-launch
-#: changes). Extend by adding a water + its normal pool here.
+#: slug -> seasonal-baseline spec.
+#:
+#: New Bullards Bar: full pool is 1,900 ft (USACE), but the NORMAL WINTER
+#: pool sits at/just below the late-autumn baseline — USACE reported
+#: 1,874.95 ft on 2026-11-23 (knowledge.WATER_CONTEXT). An absolute
+#: "below full pool" test therefore fired EVERY winter day (false alarm).
+#: Verified 2026-11-28 (data-corrections sheet, item 4): fire only on
+#: meaningful drawdown RELATIVE TO THE SEASONAL BASELINE:
+#:   * stage MORE THAN 15 ft BELOW the late-autumn baseline
+#:     (stage < 1,860 ft), OR
+#:   * a rapid drawdown of AT LEAST 15 ft over the trailing 30 days (when
+#:     the conditions block carries water_level.delta_30d_ft — not yet
+#:     plumbed from USGS IV, whose window is 7 days; the hook is tested
+#:     hermetically).
+#: Within the normal winter band (~1,860–1,890 ft) the rule stays silent.
+#: Extend by adding a water + its baseline here.
 LOW_RESERVOIR_WATERS = {
-    "new-bullards-bar": {"normal_pool_ft": 1900.0},
+    "new-bullards-bar": {
+        # Late-autumn baseline pool (USACE 1,874.95 ft, 2026-11-23).
+        "baseline_ft": 1875.0,
+        # Fire on >15 ft drawdown below the baseline.
+        "drawdown_fire_ft": 15.0,
+        # Fire on a >=15 ft drop over the trailing 30 days (when available).
+        "rapid_drawdown_30d_ft": 15.0,
+    },
 }
 
 #: Waters where HIGH RIVER FLOW triggers "safety: strong current":
@@ -100,18 +119,42 @@ def _wind_item(slug, conds):
 
 
 def _low_reservoir_item(slug, conds):
+    """Baseline-relative low-reservoir rule (task t_2da2286a).
+
+    Fires on drawdown RELATIVE TO THE SEASONAL BASELINE, not on absolute
+    level: NBB's normal winter pool (~1,875 ft) sits below full pool
+    (1,900 ft), so the old absolute test alarmed every winter day. Silent
+    inside the normal winter band; fires >15 ft below the late-autumn
+    baseline, or on a rapid >=15-ft-over-30-days drawdown when the delta is
+    available in the conditions block.
+    """
     spec = LOW_RESERVOIR_WATERS.get(slug)
     if not spec:
         return None
-    stage = _view_value((conds or {}).get("water_level"))
-    if stage is None or stage >= spec["normal_pool_ft"]:
-        return None
-    return {
-        "item": "waders / access caution",
-        "reason": (f"reservoir at {stage:g} ft — below the "
-                   f"{spec['normal_pool_ft']:,.0f} ft normal pool (low shoreline: "
-                   f"wading access, exposed flats, shifted boat launches)"),
-    }
+    wl = (conds or {}).get("water_level") or {}
+    stage = _view_value(wl)
+    baseline = spec["baseline_ft"]
+    # Trigger 1: meaningful drawdown below the late-autumn baseline.
+    if stage is not None and stage < baseline - spec["drawdown_fire_ft"]:
+        below = baseline - stage
+        return {
+            "item": "waders / access caution",
+            "reason": (f"reservoir at {stage:g} ft — {below:.0f} ft below the "
+                       f"~{baseline:,.0f} ft late-autumn baseline (well past the "
+                       f"normal winter pool: low shoreline, wading access, "
+                       f"exposed flats, shifted boat launches)"),
+        }
+    # Trigger 2: rapid drawdown over 30 days (when the delta is available).
+    delta30 = _num(wl.get("delta_30d_ft"))
+    if delta30 is not None and delta30 <= -spec["rapid_drawdown_30d_ft"]:
+        return {
+            "item": "waders / access caution",
+            "reason": (f"rapid drawdown: {abs(delta30):.0f} ft drop over the "
+                       f"trailing 30 days (at/above the "
+                       f"{spec['rapid_drawdown_30d_ft']:g} ft threshold) — "
+                       f"shoreline access shifting quickly"),
+        }
+    return None
 
 
 def _high_flow_item(slug, conds):

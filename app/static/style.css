@@ -118,12 +118,18 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 .kbadge.no { color: var(--danger); border-color: var(--danger); }
 .kbadge.caution { color: var(--warn); border-color: var(--warn); }
 .kbadge.ok { color: var(--ok); border-color: var(--ok); }
+.kbadge.unknown { color: var(--dim); border-color: var(--dim); border-style: dashed; }
 /* ---------- trip briefing (consolidated plan + conditions + gear) ---------- */
 .briefing summary { color: var(--accent2); }
 .briefing summary::marker { color: var(--accent2); }
 .briefing-body { padding: 0 12px 10px; font-size: .9rem; }
 .bf-block { margin: 10px 0 0; }
 .bf-block h4 { margin: 0 0 5px; color: var(--accent); font-size: .92rem; }
+/* Synthesized GO/CAUTION verdict line (task t_2da2286a) — rendered first. */
+.bf-verdict { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); font-size: .95rem; }
+.bf-verdict strong { letter-spacing: .02em; }
+.bf-verdict.go { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.bf-verdict.caution { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .bf-reg { margin: 6px 0; display: flex; flex-wrap: wrap; gap: 4px; }
 .bf-tac { margin-top: 6px; color: var(--dim); line-height: 1.45; }
 .bf-tac strong { color: var(--ink); }

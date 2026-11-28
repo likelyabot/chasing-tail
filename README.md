@@ -117,7 +117,10 @@ spoons, Carolina-rig weights, wacky worms).
 
 **Kayak safety gate:** Angler owns a kayak and has never used it —
 Loon Lake is always flagged **NO KAYAK**; other waters flag **KAYAK CAUTION**
-when sustained wind ≥ 10 mph or gusts ≥ 15 mph.
+when sustained wind ≥ 10 mph or gusts ≥ 15 mph. The gate scores the TRIP
+DATE's daylight window (not "next 24 h from now"); a trip beyond the
+forecast horizon is flagged **UNKNOWN** ("outside forecast window — check
+closer to launch") rather than scored on stale data.
 
 ## Data
 

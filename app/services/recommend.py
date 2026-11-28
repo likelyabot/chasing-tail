@@ -211,10 +211,17 @@ def weather_modifiers(wx: dict | None, usgs: dict | None,
                 )
         stage = usgs_live.get("stage_ft")
         if stage is not None:
-            if stage < 1870:
+            # Aligned with the gear-rule baseline (task t_2da2286a): NBB's
+            # NORMAL winter pool sits at/just below the ~1,875 ft late-autumn
+            # baseline (USACE 1,874.95 ft, 2026-11-23), so the note stays
+            # silent inside the normal winter band and only speaks when the
+            # pool is >15 ft below the late-autumn baseline — labelled
+            # relative to the seasonal band, not full pool.
+            if stage < 1860:
                 mods.append(
-                    f"NBB pool low ({stage:,.1f} ft, below the ~1,875 ft "
-                    "late-autumn baseline) — shoreline access extends; fish "
+                    f"NBB pool notably low ({stage:,.1f} ft, >15 ft below the "
+                    "~1,875 ft late-autumn baseline — relative to the seasonal "
+                    "band, not full pool) — shoreline access extends; fish "
                     "concentrate in deeper coves."
                 )
             elif stage >= 1880:
@@ -225,9 +232,76 @@ def weather_modifiers(wx: dict | None, usgs: dict | None,
     return mods
 
 
-def kayak_gate(slug: str, wx: dict | None) -> dict:
-    """Kayak safety gate. Angler owns a kayak and has never used it.
-    Loon Lake is a hard block (NO KAYAK) and carries the road-status check."""
+def _indexed_finite(seq: list) -> list[tuple[int, float]]:
+    """(index, value) pairs for numeric entries — index-preserving so a
+    trip-date slice can select positions inside the hourly arrays."""
+    out = []
+    for i, v in enumerate(seq or []):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if f == f:  # not NaN
+            out.append((i, f))
+    return out
+
+
+def _trip_daylight_indices(wx: dict, trip_date) -> tuple[list[int] | None, str | None]:
+    """Hourly-array indices covering the TRIP DATE's daylight hours.
+
+    Anchors the kayak wind window to the trip's own date instead of "the next
+    24 h from now" (task t_2da2286a). Daylight bounds come from the payload's
+    daily sunrise/sunset (arrays aligned with daily.time); when those are
+    missing, ALL hours of the trip date are used.
+
+    Returns ``(indices, note)``:
+      * ``indices`` — hourly positions for the trip date (daylight-preferred);
+      * ``note``    — non-None ONLY when the trip date is BEYOND the forecast
+        horizon: the caller must say so explicitly instead of evaluating the
+        wrong window. A PAST trip date yields ``(None, None)`` — the payload
+        is then a last-known snapshot, and the caller falls back to the legacy
+        first-24h window.
+    """
+    h = wx.get("hourly") or {}
+    times = [str(t) for t in (h.get("time") or [])]
+    if not times:
+        return None, None
+    iso = trip_date.isoformat()
+    idx = [i for i, t in enumerate(times) if t[:10] == iso]
+    if not idx:
+        first, last = times[0][:10], times[-1][:10]
+        if iso > last:
+            return [], (f"{iso} is beyond the {first} → {last} forecast window")
+        return None, None  # past date: last-known snapshot, legacy window
+    d = wx.get("daily") or {}
+    d_times = [str(t) for t in (d.get("time") or [])]
+    if iso in d_times:
+        di = d_times.index(iso)
+        sr = (d.get("sunrise") or [None] * len(d_times))[di]
+        ss = (d.get("sunset") or [None] * len(d_times))[di]
+        sunrise = str(sr)[11:16] if sr else None
+        sunset = str(ss)[11:16] if ss else None
+        if sunrise and sunset:
+            sel = [i for i in idx if sunrise <= times[i][11:16] <= sunset]
+            if sel:
+                return sel, None
+    return idx, None
+
+
+def kayak_gate(slug: str, wx: dict | None, date_str: str | None = None) -> dict:
+    """Kayak safety gate, anchored to the TRIP's date window.
+
+    ``date_str`` (YYYY-MM-DD, the trip date): when given, the wind window is
+    the trip date's daylight hours (task t_2da2286a) — a planned trip 3 days
+    out is judged on ITS hours, not on the next 24 h from now. When the trip
+    date lies beyond the forecast horizon the gate says so explicitly
+    (level "unknown", allowed True — no hard block without data) instead of
+    pretending. Without a date, legacy behaviour: the first 24 h of the
+    payload (≈ now → +24 h).
+
+    Angler owns a kayak and has never used it. Loon Lake is a hard block
+    (NO KAYAK) and carries the road-status check.
+    """
     if slug in KAYAK_RULES["always_no"]:
         return {
             "allowed": False,
@@ -248,12 +322,50 @@ def kayak_gate(slug: str, wx: dict | None) -> dict:
     if wx and "hourly" in wx:
         # Source is already mph (wind_speed_unit=mph) — NO km/h->mph factor
         # here: multiplying would loosen the kayak gate by 1.6x.
-        winds = _finite(wx["hourly"].get("wind_speed_10m") or [])
-        gusts = _finite(wx["hourly"].get("wind_gusts_10m") or [])
-        if winds:
-            wind = max(winds[0:24])
-        if gusts:
-            gust = max(gusts[0:24])
+        trip_date = None
+        if date_str:
+            try:
+                trip_date = datetime.strptime(str(date_str)[:10], "%Y-%m-%d").date()
+            except ValueError:
+                trip_date = None
+        if trip_date is None:
+            winds = _finite(wx["hourly"].get("wind_speed_10m") or [])
+            gusts = _finite(wx["hourly"].get("wind_gusts_10m") or [])
+            if winds:
+                wind = max(winds[0:24])
+            if gusts:
+                gust = max(gusts[0:24])
+        else:
+            idx, note = _trip_daylight_indices(wx, trip_date)
+            if note:
+                return {
+                    "allowed": True,
+                    "level": "unknown",
+                    "flag": "KAYAK: OUTSIDE FORECAST",
+                    "reason": (
+                        f"Trip date {date_str} is outside forecast window — "
+                        f"check closer to launch. ({note})"
+                    ),
+                }
+            if idx is None:
+                # Past trip date: payload is a last-known snapshot — legacy
+                # first-24h window (retrospective briefing).
+                winds = _finite(wx["hourly"].get("wind_speed_10m") or [])
+                gusts = _finite(wx["hourly"].get("wind_gusts_10m") or [])
+                if winds:
+                    wind = max(winds[0:24])
+                if gusts:
+                    gust = max(gusts[0:24])
+            else:
+                pos = set(idx)
+                winds = [v for i, v in _indexed_finite(wx["hourly"].get("wind_speed_10m"))
+                         if i in pos]
+                gusts = [v for i, v in _indexed_finite(wx["hourly"].get("wind_gusts_10m"))
+                         if i in pos]
+                if winds:
+                    wind = max(winds)
+                if gusts:
+                    gust = max(gusts)
 
     caution = (
         (wind is not None and wind >= KAYAK_RULES["wind_caution_mph"])
@@ -315,9 +427,28 @@ def _limits_line(reg_entry: dict | None) -> str | None:
 
 
 def _is_winter_focus(winter: dict | None, species: str) -> bool:
+    """True when ``species`` IS the water's machine-readable winter focus.
+
+    WINTER_TARGETING.focus is a species KEY (validated against the water's
+    SPECIES_BY_WATER_MONTH entries by the smoke suite) — exact,
+    case-insensitive match. The old ``startswith(focus[:12])`` hack turned
+    Loon's prose focus ("CONDITIONAL — residual trout / kokanee") into the
+    prefix "conditional ", which matched NO species: a dead path that
+    silently disabled the winter boost (task t_2da2286a).
+    """
     if not winter:
         return False
-    return species.lower().startswith(winter["focus"].lower()[:12])
+    focus = (winter.get("focus") or "").strip().lower()
+    return bool(focus) and species.strip().lower() == focus
+
+
+#: Winter-focus boost added to the dossier's designated focus species
+#: (WINTER_MONTHS only). Must exceed the largest possible intra-water curve
+#: deficit — (max curve 3 − min focus curve 1) × 2 = 4 points — so the focus
+#: reliably LEADS its water in winter (task t_2da2286a: the old +2 boost left
+#: Loon's residual trout (curve 1) trailing kokanee (curve 2), inverting the
+#: intended ranking).
+WINTER_FOCUS_BOOST = 5
 
 
 def recommend(slug: str, date_str: str | None, target_species: str | None,
@@ -358,10 +489,11 @@ def recommend(slug: str, date_str: str | None, target_species: str | None,
                 wx_fit += 1
         score = season * 2 + min(wx_fit, 2)
         # Winter-targeting boost: the dossier's designated focus species for
-        # Nov–Feb jumps ahead of curve ties (e.g. Dec chinook on the river,
-        # winter trophy spotted bass at NBB, guaranteed fresh trout at Collins).
+        # Nov–Feb leads its water (e.g. Dec chinook on the river, winter
+        # trophy spotted bass at NBB, guaranteed fresh trout at Collins,
+        # residual trout at Loon).
         if _is_winter_focus(winter, species):
-            score += 2
+            score += WINTER_FOCUS_BOOST
         if target_species and species.lower() == target_species.lower():
             score += 2  # pinned target floats to the top
         scored.append((score, species, season))
@@ -436,7 +568,7 @@ def recommend(slug: str, date_str: str | None, target_species: str | None,
         "target_species": target_species,
         "suggestions": suggestions,
         "weather_notes": weather_modifiers(wx, usgs, usgs_live),
-        "kayak": kayak_gate(slug, wx),
+        "kayak": kayak_gate(slug, wx, date_str),
         "gear": gear,
         # Dossier-sourced context blocks (all traceable — see knowledge.py).
         "regs": {**(regs or {}), "booklet": REGS_BOOKLET} if regs else None,

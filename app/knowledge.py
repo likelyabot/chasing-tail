@@ -20,11 +20,16 @@ REGS_BOOKLET = (
 )
 
 # Machine-readable as-of date for the REGS seeds: the CDFW 2026–2027
-# booklets' update date (see REGS_BOOKLET). Bump this (and REGS) when the
+# booklets' update date (see REGS_BOOKLET) — the age of the underlying
+# SOURCE, not the date we last looked at it. Bump this (and REGS) when the
 # annual CDFW update lands — the annual refresh cron fires 2027-06-15.
 # Drives the "Regs as of <date>" stamp and the >12-month staleness banner
 # (app/services/regs_meta.py); refreshing the seeds clears the banner
 # automatically because it is tied to this date, never a hardcoded flag.
+# Seeds re-verified against primary sources (CDFW booklet DocID 209090 +
+# CCR §§5.41/5.80/5.88/7.40(80)) on 2026-11-28 — the chinook split-season
+# window, sturgeon season, and Keswick placement were corrected
+# (task t_2da2286a).
 REGS_AS_OF = "2026-07-10"
 REGS_STALE_AFTER_YEARS = 1
 REGS_STALE_WARNING = (
@@ -125,19 +130,28 @@ WATER_SEEDS = [
         "radius_km": 0.7,
         "extent": None,
         "notes": (
-            "Impounded by Virginia Ranch Dam on French Dry Creek; owned/operated for "
-            "irrigation by Browns Valley Irrigation District (57,000 AF, 975 ac at full); "
-            "recreation side run by the Collins family (collinslake.com). "
-            "NO USGS gauge on the lake (verified 2026-11-23) — nearest public gauge "
-            "11413520 shown as regional indicator only. Marker re-seeded on the "
-            "reservoir (Yuba Co.; the old seed sat ~25 km NW in Sierra Co.) — "
-            "verified against satellite 2026-11-27. Source: collins-lake-dossier.md §1."
+            "Impounded by Virginia Ranch Dam on Dry Creek (historic/local name: "
+            "French Dry Creek — USGS NWIS lists the stream as 'Dry Creek', the USACE "
+            "NID as 'French Dry Creek'; verified 2026-11-28, Med confidence); "
+            "owned/operated for irrigation by Browns Valley Irrigation District "
+            "(57,000 AF, 975 ac at full); recreation side run by the Collins family "
+            "(collinslake.com). NO USGS gauge on the lake (verified 2026-11-23) — "
+            "nearest public gauge 11413520 shown as regional indicator only. Marker "
+            "re-seeded on the reservoir (Yuba Co.; the old seed sat ~25 km NW in "
+            "Sierra Co.) — verified against satellite 2026-11-27. Source: "
+            "collins-lake-dossier.md §1."
         ),
     },
     {
         "slug": "new-bullards-bar",
         "name": "New Bullards Bar Reservoir",
-        "location": "Yuba County, CA (North Yuba River, ~12 mi S of Marysville)",
+        # Direction/distance verified 2026-11-28 (corrections sheet item 6,
+        # High confidence): NBB sits NE of Marysville (~27 mi straight-line,
+        # ~35–42 mi by road via Hwy 20 E then Marysville Rd N) — the old
+        # "~12 mi S" was wrong on both bearing and distance.
+        "location": ("Yuba County, CA (North Yuba River, ~27 mi NE of Marysville "
+                     "straight-line / ~35–42 mi by road via Hwy 20 E then Marysville Rd N; "
+                     "dam near Dobbins)"),
         "lat": 39.46,
         "lon": -121.16,
         "kind": "lake",
@@ -148,9 +162,10 @@ WATER_SEEDS = [
         "extent": None,
         "notes": (
             "Highway-access reservoir on the North Yuba; open year-round, no seasonal "
-            "closures. Emerald Cove Marina (south end): launch, fuel, tackle, rentals. "
-            "Kokanee is the flagship fishery (naturally reproducing). "
-            "Gauges: 11413515 (stage) + 11413520 (outflow). "
+            "closures. Access (verified 2026-11-28): Hwy 20 E from Marysville, then "
+            "Marysville Rd N to the dam (north end); Emerald Cove Marina (south end): "
+            "launch, fuel, tackle, rentals. Kokanee is the flagship fishery "
+            "(naturally reproducing). Gauges: 11413515 (stage) + 11413520 (outflow). "
             "Source: new-bullards-bar-dossier.md §1–§2."
         ),
     },
@@ -256,8 +271,10 @@ WATER_SEEDS = [
             "channel). Fishable zone per 2026 regs: Sec. 7.40(80) Deschutes Rd Br → "
             "Woodson Br — the northern portion of the reach (ending ~39.910) — the "
             "ONLY legal mid-December salmon harvest of the four waters (chinook, "
-            "Nov 1–Dec 31). Gauges: 11377100 (primary, Red Bluff area), 11453000 + "
-            "11453120 (Yolo Bypass). Keswick→650 ft is CLOSED all year. Footprint "
+            "Aug 1 – Dec 31 split season; 2026 reopening of the Aug–Oct window). "
+            "Gauges: 11377100 (primary, Red Bluff area), 11453000 + "
+            "11453120 (Yolo Bypass). UPSTREAM of the reach: Keswick Dam → 650 ft "
+            "below dam is CLOSED to all fishing all year (§7.40(80)(A)). Footprint "
             "shows the full named reach; the legal sub-zone is its northern segment. "
             "Channel re-traced from OSM Red Bluff→Colusa and verified against "
             "satellite 2026-11-27 (the prior extent stopped ~75 km short of Colusa). "
@@ -364,20 +381,32 @@ REGS = {
         "species": [
             {
                 "species": "chinook salmon",
-                "season": "Nov 1 – Dec 31",
+                # Verified 2026-11-28 (corrections sheet item 1, High
+                # confidence): CDFW 2026 Freshwater booklet p. 31,
+                # Sec. 7.40(80)(C) — SPLIT season "August 1 – October 31 AND
+                # November 1 – December 31" (2026 reopening of the Aug–Oct
+                # window). Limits unchanged: 2/day, 4 possession.
+                "season": "Aug 1 – Oct 31 AND Nov 1 – Dec 31",
                 "daily_bag": 2,
                 "possession": 4,
                 "size_limit": None,
-                "authority": "Sec. 7.40(80)",
+                "authority": "Sec. 7.40(80)(C) — 2026 booklet p. 31 (verified 2026-11-28)",
             },
             {
                 "species": "hatchery steelhead",
+                # Verified 2026-11-28 (corrections sheet item 4, High
+                # confidence): CCR §5.88 imposes NO date window on the FG 682
+                # card — the "Aug 1 – Apr 30" window circulating online is
+                # UNVERIFIED. The app's existing "all year" season was already
+                # correct; the return-by-Jan-31 deadline is the verified detail.
                 "season": "all year",
                 "daily_bag": 2,
                 "possession": 4,
                 "size_limit": None,
-                "conditions": "CLIPPED-FINNED fish only (wild steelhead = release); FG 682 Steelhead Fishing Report & Restoration Card required",
-                "authority": "Sec. 7.40(80) zone C + §5.88, per sacramento-river-dossier.md §4",
+                "conditions": ("CLIPPED-FINNED fish only (wild steelhead = release); "
+                               "FG 682 Steelhead Fishing Report & Restoration Card required "
+                               "(while fishing for steelhead in anadromous waters; return by Jan 31)"),
+                "authority": "Sec. 7.40(80) zone C + §5.88 (verified 2026-11-28)",
             },
             {
                 "species": "brown trout",
@@ -388,25 +417,38 @@ REGS = {
                 "authority": "Sec. 7.40(80) zone C, per sacramento-river-dossier.md §4",
             },
             {
-                "species": "all fishing (Keswick Dam → 650 ft below dam)",
-                "season": "CLOSED all year",
-                "daily_bag": 0,
-                "possession": 0,
-                "size_limit": None,
-                "conditions": "CLOSED TO ALL FISHING ALL YEAR — the immediate Oroville reach is off-limits",
-                "authority": "Sec. 7.40(80)(A), per sacramento-river-dossier.md §4",
-            },
-            {
+                # Verified 2026-11-28 (corrections sheet item 7, High
+                # confidence): CDFW 2026 booklet pp. 32–33 (T14 CCR §5.80) —
+                # sturgeon is NOT year-round. Downstream of the Feather River
+                # confluence: Oct 1 – Jun 30. Upstream of the confluence to the
+                # Hwy 162 Bridge (Red Bluff): Oct 1 – Dec 31. All tributaries:
+                # closed year-round. Harvest prohibited (C&R only); Sturgeon
+                # Fishing Report Card required (2026-27 card valid Oct 1 –
+                # Jun 30; report by Jul 31).
                 "species": "sturgeon",
-                "season": "all year",
+                "season": ("Oct 1 – Jun 30 downstream of Feather River confluence; "
+                          "Oct 1 – Dec 31 upstream of confluence to Hwy 162 Bridge; "
+                          "tributaries closed year-round"),
                 "daily_bag": 0,
                 "possession": 0,
                 "size_limit": None,
-                "conditions": "Catch & release only; report card required",
-                "authority": "2026 booklet, per sacramento-river-dossier.md §4",
+                "conditions": ("Catch & release only (harvest prohibited); Sturgeon "
+                               "Fishing Report Card required (report by Jul 31)"),
+                "authority": "T14 CCR §5.80 — 2026 booklet pp. 32–33 (verified 2026-11-28)",
             },
+            # NOTE (verified 2026-11-28, corrections sheet item 6, High
+            # confidence): the Keswick Dam → 650 ft closure is REAL but sits
+            # UPSTREAM of the Deschutes Rd Br → Woodson Br reach — it is no
+            # longer a species row of this reach; it is represented in
+            # special_regs below as an upstream-reach note. (The old row also
+            # mislabeled the closure as "the immediate Oroville reach".)
         ],
-        "special_regs": "River-zone rules (Sec. 7.40(80)). The Red Bluff→Colusa stretch is the ONLY legal mid-December salmon harvest of the four waters.",
+        "special_regs": ("River-zone rules (Sec. 7.40(80)). The Red Bluff→Colusa stretch is the "
+                         "ONLY legal mid-December salmon harvest of the four waters. UPSTREAM of "
+                         "this reach (not part of it): Keswick Dam → 650 ft below dam is CLOSED "
+                         "to all fishing year-round (§7.40(80)(A)); 650 ft below Keswick → "
+                         "Deschutes Rd Bridge (Redding) is open Aug 1 – Dec 31, barbless hooks "
+                         "only (§7.40(80)(B))."),
         "license": None,
         "health_advisory": None,
     },
@@ -483,6 +525,14 @@ STOCKING = {
 
 # ---------------------------------------------------------------------------
 # Mid-December / winter targeting logic (dossier §5 sections), Nov–Feb.
+#
+# CONTRACT (task t_2da2286a): ``focus`` is MACHINE-READABLE — it must be one
+# of the water's SPECIES_BY_WATER_MONTH species KEYS (enforced by the smoke
+# suite). Prose belongs in ``why`` / ``focus_note``, never in ``focus``: the
+# old prefix-match matcher made Loon's former prose focus
+# ("CONDITIONAL — residual trout / kokanee") match NO species — a dead path
+# that silently disabled its winter boost and inverted the intended ranking
+# (kokanee outranked the residual rainbow trout).
 # ---------------------------------------------------------------------------
 WINTER_MONTHS = {11, 12, 1, 2}
 
@@ -491,8 +541,8 @@ WINTER_TARGETING = {
         "focus": "chinook salmon",
         "why": (
             "The ONLY legal mid-December salmon harvest of the four waters — Sec. 7.40(80) "
-            "Red Bluff→Colusa stretch, open Nov 1–Dec 31 (2/day, 4 possession). A December "
-            "trip here should target chinook."
+            "Red Bluff→Colusa stretch, open Aug 1 – Dec 31 (2026 split season: Aug 1–Oct 31 "
+            "AND Nov 1–Dec 31; 2/day, 4 possession). A December trip here should target chinook."
         ),
     },
     "new-bullards-bar": {
@@ -513,7 +563,15 @@ WINTER_TARGETING = {
         ),
     },
     "loon-lake": {
-        "focus": "CONDITIONAL — residual trout / kokanee",
+        # Machine-readable focus: the residual stocked RAINBOW TROUT. The
+        # former prose focus is preserved verbatim in focus_note.
+        "focus": "rainbow trout",
+        "focus_note": (
+            "CONDITIONAL on road access — residual stocked trout in deeper, cooler "
+            "water; winter kokanee school up. Rank behind Collins (guaranteed fresh "
+            "trout) and NBB (trophy bass) unless the road is confirmed open and you "
+            "want a wilderness-style day."
+        ),
         "why": (
             "Access is the binding constraint, not fish: 6,378 ft elevation, 3–8 ft winter "
             "snow at lower elevations, SMUD plowing lag. If the road is open after a quiet "
@@ -545,7 +603,7 @@ REMINDERS = {
     ],
     "new-bullards-bar": [],
     "sacramento-river-westport": [
-        "Stay inside the Sec. 7.40(80) zone: Deschutes Rd Bridge → Woodson Bridge (Red Bluff → Colusa). Chinook season is Nov 1–Dec 31 only — after Dec 31 the stretch is closed for salmon.",
+        "Stay inside the Sec. 7.40(80) zone: Deschutes Rd Bridge → Woodson Bridge (Red Bluff → Colusa). Chinook season is Aug 1 – Dec 31 (two listed windows: Aug 1–Oct 31 and Nov 1–Dec 31) — outside those windows the stretch is closed for salmon.",
     ],
 }
 
@@ -593,9 +651,21 @@ STOCKING_DATES = {
 
 # ---------------------------------------------------------------------------
 # Species activity heuristics (0–3) per water per calendar month (Jan–Dec).
-# Sacramento chinook curve corrected 2026-11-23: season is Nov 1–Dec 31 in
-# the Sec. 7.40(80) zone (verified regs), so Nov/Dec are prime; October is
-# closed in this stretch (season opens Nov 1).
+#
+# Sacramento CHINOOK curve corrected 2026-11-28 (corrections sheet item 1,
+# High confidence): CDFW 2026 Freshwater booklet p. 31 (Sec. 7.40(80)(C))
+# lists a SPLIT season — "August 1 – October 31 AND November 1 – December 31"
+# (2026 reopening of the Aug–Oct window). Nov/Dec stay prime (established
+# winter run); Aug–Oct rate 2 (good — reopened window, fish present).
+#
+# Sacramento STEELHEAD curve corrected 2026-11-28 (corrections sheet item 8,
+# Med confidence): Central Valley steelhead is a JANUARY–MARCH winter run —
+# the old curve marked Nov/Dec prime. Verified run timing: fish ENTER
+# August–April and SPAWN December–April (CA AG 60-Day Notice, 2026-07-09;
+# CDFW booklet p. 31). Peak-month placement (Jan–Mar) is labeled inference in
+# the sheet. NOTE: the task brief suggested Nov/Dec = 0–1, but the verified
+# sheet rates Nov/Dec = 2 (early run, present but not the fishery) — the
+# sheet is the authoritative verified source, so its curve is used.
 # ---------------------------------------------------------------------------
 MONTHS = ["January", "February", "March", "April", "May", "June",
           "July", "August", "September", "October", "November", "December"]
@@ -619,8 +689,8 @@ SPECIES_BY_WATER_MONTH = {
         "brown trout": [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0],
     },
     "sacramento-river-westport": {
-        "chinook salmon": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 3],
-        "steelhead": [3, 3, 3, 2, 0, 0, 0, 0, 0, 1, 3, 3],
+        "chinook salmon": [0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 3, 3],
+        "steelhead": [3, 3, 3, 2, 0, 0, 0, 1, 1, 1, 2, 2],
         "smallmouth bass": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
     },
 }
@@ -713,7 +783,10 @@ TACTICS = {
         "tips": [
             "Swing spoons across the main channel; pause on the drop-off.",
             "Big water, big swings — read the current seams, not the bank.",
-            "December-February is peak; cloudy days and rain help.",
+            # Verified 2026-11-28 (corrections sheet item 8): Central Valley
+            # steelhead is a January–March winter run (enter Aug–Apr, spawn
+            # Dec–Apr) — the old "December-February is peak" was wrong.
+            "January–March is peak (Central Valley winter run); cloudy days and rain help.",
         ],
     },
     "chinook salmon": {
@@ -804,12 +877,15 @@ WATER_TACTICS = {
     "sacramento-river-westport": {
         "chinook salmon": [
             "Dec trip = target chinook: the only legal mid-Dec salmon harvest of the four waters",
-            "Season Nov 1–Dec 31 in the Sec. 7.40(80) zone (Red Bluff→Colusa); 2/day, 4 possession",
+            "Season Aug 1 – Dec 31 in the Sec. 7.40(80) zone (Red Bluff→Colusa) — split windows Aug 1–Oct 31 and Nov 1–Dec 31; 2/day, 4 possession",
             "Watch gage 11377100 — rising water changes where fish hold",
         ],
         "steelhead": [
             "Harvest CLIPPED-FINNED hatchery fish only; FG 682 card required",
-            "Keswick Dam → 650 ft downstream is CLOSED all year (wild steelhead)",
+            # Verified 2026-11-28 (corrections sheet item 6): the closure is
+            # real but sits UPSTREAM of the Deschutes Rd Br → Woodson Br
+            # reach — label it as such, not as part of this reach.
+            "UPSTREAM of this reach: Keswick Dam → 650 ft below dam is CLOSED all year (§7.40(80)(A)) — don't fish above Red Bluff",
         ],
         "smallmouth bass": ["Rocky points and current seams"],
     },

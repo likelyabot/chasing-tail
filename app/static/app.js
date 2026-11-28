@@ -584,8 +584,10 @@ function renderPlanBody(body, p) {
   if (special) html += `<div class="plan-reg"><strong>Special:</strong> ${esc(special)}</div>`;
   html += regsStampHtml(p.regs_meta);
   if (p.winter_targeting) {
-    html += `<div class="plan-winter">❄ <strong>Winter focus:</strong> ${esc(p.winter_targeting.focus)} ` +
-      `<span class="meta">— ${esc(p.winter_targeting.why)}</span></div>`;
+    const wt = p.winter_targeting;
+    const qual = wt.focus_note ? ` <span class="meta">(${esc(wt.focus_note)})</span>` : "";
+    html += `<div class="plan-winter">❄ <strong>Winter focus:</strong> ${esc(wt.focus)}${qual} ` +
+      `<span class="meta">— ${esc(wt.why)}</span></div>`;
   }
   if (p.stocking) {
     const prog = (p.stocking.programs || [])[0];
@@ -650,6 +652,15 @@ function purgeBriefCache(tripId) {
 function renderBriefing(body, b) {
   const plan = b.plan || {}, conds = b.conditions || {}, gear = b.gear || {};
   let html = "";
+
+  // --- Synthesized verdict (task t_2da2286a): deterministic GO/CAUTION
+  // headline, computed server-side from the existing signals (kayak level +
+  // severe-wind band + high flow + road contingency). Rendered first.
+  const vd = b.verdict || {};
+  if (vd.line) {
+    html += `<div class="bf-verdict ${esc(String(vd.level || "go").toLowerCase())}">` +
+      `<strong>${esc(vd.line)}</strong></div>`;
+  }
 
   // --- Target: species (with sprites) + regs summary + tactics/windows ---
   html += `<div class="bf-block"><h4>🎯 Target</h4>`;
@@ -1477,11 +1488,12 @@ function planContextHtml(p) {
     </div>`;
   }
   if (p.winter_targeting) {
+    const wt = p.winter_targeting;
     html += `<div class="card">
       <h3 style="margin-top:0">Winter targeting (Nov–Feb)</h3>
-      <div><strong>Focus:</strong> ${esc(p.winter_targeting.focus)}</div>
-      <div class="meta" style="margin-top:4px">${esc(p.winter_targeting.why)}</div>
-      ${p.winter_targeting.source ? `<div class="meta">${esc(p.winter_targeting.source)}</div>` : ""}
+      <div><strong>Focus:</strong> ${esc(wt.focus)}${wt.focus_note ? ` <span class="meta">(${esc(wt.focus_note)})</span>` : ""}</div>
+      <div class="meta" style="margin-top:4px">${esc(wt.why)}</div>
+      ${wt.source ? `<div class="meta">${esc(wt.source)}</div>` : ""}
     </div>`;
   }
   if (p.regs) {

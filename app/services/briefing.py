@@ -32,6 +32,7 @@ import sqlite3
 from datetime import date, datetime, timezone
 
 from .. import db
+from ..knowledge import KAYAK_RULES
 from . import gear_rules
 from . import lunar
 from . import recommend as rec
@@ -219,6 +220,85 @@ def build_gear_block(gear: dict | None, water_slug: str,
 
 # --- composition ---------------------------------------------------------------
 
+def synthesize_verdict(plan: dict | None, conditions: dict | None) -> dict:
+    """Deterministic GO / CAUTION headline for the briefing (task t_2da2286a).
+
+    RULES-BASED (no LLM): derives a one-line verdict from EXISTING signals
+    only — the plan's kayak level, the severe-wind band, the high-flow
+    threshold, and the road contingency (no-kayak waters whose access is
+    snow/road-contingent). Fixed priority:
+
+      1. kayak level "no" (hard no-kayak water)          -> CAUTION shore-only
+      2. severe wind band (peak >= 18 mph)                -> CAUTION shore-only
+      3. high flow (>= the water's HIGH_FLOW_WATERS cfs)  -> CAUTION shore-only
+      4. kayak level "caution"                            -> CAUTION shore-only
+      5. kayak level "unknown" (outside forecast window)  -> GO, kayak TBD
+      6. otherwise                                        -> GO
+
+    Returns ``{"level": "GO"|"CAUTION", "line": str, "signals": {...}}`` —
+    ``signals`` carries the raw inputs so the line is auditable and the
+    smoke suite can assert consistency. Never raises on missing data.
+    """
+    plan = plan or {}
+    conditions = conditions or {}
+    kayak = plan.get("kayak") or {}
+    level = kayak.get("level")
+    wxd = conditions.get("weather") or {}
+    peak = wxd.get("wind_peak_mph")
+    try:
+        peak = float(peak) if peak is not None else None
+    except (TypeError, ValueError):
+        peak = None
+    flow_view = conditions.get("flow") or {}
+    flow = flow_view.get("value") if isinstance(flow_view, dict) else None
+    try:
+        flow = float(flow) if flow is not None else None
+    except (TypeError, ValueError):
+        flow = None
+    slug = plan.get("water_slug") or ""
+    flow_spec = gear_rules.HIGH_FLOW_WATERS.get(slug)
+    flow_threshold = flow_spec.get("threshold_cfs") if flow_spec else None
+    severe_wind = peak is not None and rec._wind_band(peak) == "severe"
+    high_flow = (flow is not None and flow_threshold is not None
+                 and flow >= flow_threshold)
+    road_contingent = slug in KAYAK_RULES["always_no"]
+    top = ((plan.get("suggestions") or [{}])[0].get("species") or "")
+
+    signals = {
+        "kayak_level": level,
+        "wind_peak_mph": peak,
+        "severe_wind": severe_wind,
+        "flow_cfs": flow,
+        "flow_threshold_cfs": flow_threshold,
+        "high_flow": high_flow,
+        "road_contingent": road_contingent,
+    }
+
+    def _caution(reason: str) -> dict:
+        inner = f"{top}; {reason}" if top else reason
+        return {"level": "CAUTION", "line": f"CAUTION — shore-only ({inner})",
+                "signals": signals}
+
+    if level == "no":
+        reason = "no-kayak water"
+        if road_contingent:
+            reason += " — verify road status before driving"
+        return _caution(reason)
+    if severe_wind:
+        return _caution(f"severe wind ≈{peak:g} mph")
+    if high_flow:
+        return _caution(f"high flow {flow:,.0f} cfs (≥ {flow_threshold:,.0f} cfs threshold)")
+    if level == "caution":
+        return _caution("kayak wind caution")
+    if level == "unknown":
+        base = f"GO — fish {top}" if top else "GO — conditions clear"
+        return {"level": "GO",
+                "line": base + "; kayak TBD (outside forecast window — check closer to launch)",
+                "signals": signals}
+    line = f"GO — fish {top}, kayak OK" if top else "GO — conditions clear, kayak OK"
+    return {"level": "GO", "line": line, "signals": signals}
+
+
 def assemble_briefing(trip: dict, water: dict, plan: dict | None,
                       om: dict | None, usgs_block: dict | None,
                       gear: dict | None) -> dict:
@@ -232,6 +312,9 @@ def assemble_briefing(trip: dict, water: dict, plan: dict | None,
         "conditions": conditions,
         "gear": build_gear_block(gear, slug, conditions,
                                  (plan or {}).get("kayak")),
+        # One-line synthesized verdict from the existing signals (task
+        # t_2da2286a) — deterministic rules, no LLM.
+        "verdict": synthesize_verdict(plan, conditions),
     }
 
 
