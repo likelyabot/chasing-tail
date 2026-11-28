@@ -18,8 +18,6 @@ $$("#tabs button").forEach((btn) =>
     if (btn.dataset.tab === "map") loadMapView();
     if (btn.dataset.tab === "weather") loadWeather();
     if (btn.dataset.tab === "gear") loadGear();
-    if (btn.dataset.tab === "community") loadCommunity();
-    if (btn.dataset.tab === "chat") loadChatBadge();
   })
 );
 
@@ -177,6 +175,20 @@ function fmtTs(iso) {
   if (!iso) return "";
   try { return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); }
   catch { return iso; }
+}
+
+// Human-readable date for trip cards (medium style, e.g. "Feb 6, 2027").
+// ISO date strings are parsed as LOCAL calendar dates — a bare
+// new Date("YYYY-MM-DD") would interpret them as UTC and shift the day
+// west of GMT. Non-conforming input degrades to the raw string.
+function fmtDate(iso) {
+  if (!iso) return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
+  if (!m) return String(iso);
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  try {
+    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(d);
+  } catch { return String(iso); }
 }
 
 // ---------- species sprites (pixel art) ----------
@@ -378,7 +390,7 @@ async function loadTrips() {
   el.innerHTML = trips.map((t) => `
     <div class="card trip" data-trip="${t.id}">
       <h3>${esc(t.water_name)} <span class="chip ${esc(t.status)}">${esc(t.status)}</span></h3>
-      <div class="when">${esc(t.date)} · ${esc(t.user_name)}${t.target_species ? " · targeting " + esc(t.target_species) : ""}</div>
+      <div class="when">${esc(fmtDate(t.date))} · ${esc(t.user_name)}${t.target_species ? " · targeting " + esc(t.target_species) : ""}</div>
       ${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}
       <div class="catches" data-catches="${t.id}"></div>
       <div class="photo-grid" data-photos="${t.id}" hidden></div>
@@ -399,10 +411,18 @@ async function loadTrips() {
       </details>
       <div class="row" style="margin-top:10px">
         <button class="ghost" data-togglecatch="${t.id}">+ catch</button>
-        <button class="ghost" data-photonew="${t.id}" title="Add catch photos (auto-downscaled)">📷 photos</button>
-        <button class="ghost" data-openmap="${esc(t.water_slug || "")}" title="Open the spot map for this water">📍 map</button>
-        <button class="ghost" data-edittrip="${t.id}">edit</button>
-        <button class="danger" data-deltrip="${t.id}">delete</button>
+        <!-- Overflow (task t_ecd42a85): secondary actions live in a "…"
+             menu — the card shows 2 primary controls (+catch, …) plus the
+             two disclosure panels, not five buttons. -->
+        <div class="more-wrap">
+          <button class="ghost trip-more" data-more="${t.id}" aria-haspopup="true" aria-expanded="false" title="More actions">…</button>
+          <div class="trip-menu" data-menu="${t.id}" hidden>
+            <button class="ghost" data-photonew="${t.id}" title="Add catch photos (auto-downscaled)">📷 photos</button>
+            <button class="ghost" data-openmap="${esc(t.water_slug || "")}" title="Open the spot map for this water">📍 map</button>
+            <button class="ghost" data-edittrip="${t.id}">edit</button>
+            <button class="danger" data-deltrip="${t.id}">delete</button>
+          </div>
+        </div>
       </div>
       <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden data-photoinput="${t.id}">
     </div>`).join("");
@@ -437,6 +457,20 @@ $("#trip-list").addEventListener("click", async (e) => {
   }
   const t = e.target.closest("button");
   if (!t) return;
+  // "…" overflow toggle (task t_ecd42a85): open this card's menu, close the
+  // others. Menu items fall through to the normal branches below.
+  if (t.dataset.more) {
+    const menu = $(`[data-menu="${t.dataset.more}"]`);
+    if (!menu) return;
+    const wasHidden = menu.hidden;
+    closeTripMenus();
+    if (wasHidden) {
+      menu.hidden = false;
+      t.setAttribute("aria-expanded", "true");
+    }
+    return;
+  }
+  if (t.closest(".trip-menu")) closeTripMenus(); // acting from the menu: close it
   if (t.dataset.togglecatch) {
     $(`[data-addform="${t.dataset.togglecatch}"]`).toggleAttribute("hidden");
   } else if (t.dataset.savecatch) {
@@ -503,6 +537,18 @@ $("#trip-list").addEventListener("click", async (e) => {
   }
 });
 
+// Close every open trip-card overflow menu (outside-click + Escape).
+function closeTripMenus() {
+  for (const m of $$(".trip-menu")) m.hidden = true;
+  for (const b of $$("[data-more]")) b.setAttribute("aria-expanded", "false");
+}
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".more-wrap")) closeTripMenus();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeTripMenus();
+});
+
 // ---------- trip plan panel (lazy "in season + regs" per card) ----------
 // Offline-by-design: live_weather=false (future-dated trips have no forecast;
 // the Plan tab remains the live-snapshot surface). Plans are fetched only on
@@ -527,7 +573,7 @@ function renderPlanBody(body, p) {
   let html = "";
   if (top3.length) {
     html += `<div class="plan-picks">${top3.map((s, i) =>
-      `${i + 1}. ${spriteImg(s.species)}<strong>${esc(s.species)}</strong> <span class="meta">(${esc(s.activity)}, score ${s.score})</span>`
+      `${i + 1}. ${spriteImg(s.species)}<strong>${esc(s.species)}</strong> <span class="meta">(${esc(s.activity)})</span>`
     ).join("<br>")}</div>`;
   }
   if (top && top.limits) {
@@ -610,7 +656,7 @@ function renderBriefing(body, b) {
   const sp = plan.species || [];
   html += sp.length
     ? `<div class="plan-picks">${sp.map((s, i) =>
-      `${i + 1}. ${spriteImg(s.name)}<strong>${esc(s.name)}</strong> <span class="meta">(${esc(s.activity || "?")}, score ${s.score ?? "?"})</span>`
+      `${i + 1}. ${spriteImg(s.name)}<strong>${esc(s.name)}</strong> <span class="meta">(${esc(s.activity || "?")})</span>`
     ).join("<br>")}</div>`
     : `<div class="meta">No target suggestions.</div>`;
   const regsRows = (plan.regs && plan.regs.species) || [];
@@ -916,7 +962,7 @@ document.addEventListener("keydown", (e) => {
 // below it. The app never blocks on the map.
 // ============================================================================
 const LEAFLET_IMG_BASE = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/";
-const MAP = { map: null, water: null, adding: false, markers: [], waterLayer: null, waterBounds: null, tilesOk: 0, watchdog: null };
+const MAP = { map: null, water: null, adding: false, markers: [], waterLayer: null, waterBounds: null, hasFootprint: false, tilesOk: 0, watchdog: null };
 
 function mapWater() {
   return WATERS.find((w) => w.slug === $("#mp-water").value) || null;
@@ -1062,11 +1108,95 @@ function drawWaterIndicator(w, map) {
   const fp = waterFootprint(w);
   if (fp) fp.addTo(group);
   const mk = L.marker([w.lat, w.lon], { icon: waterDropIcon(), zIndexOffset: 500 });
-  mk.bindTooltip(w.name, { direction: "top", className: "water-tip" });
+  // Visible NAME LABEL (task t_ecd42a85): permanent tooltip, so the map
+  // always says which water body you're looking at — no hover required.
+  mk.bindTooltip(w.name, { direction: "top", className: "water-label", permanent: true, opacity: 1 });
   mk.bindPopup(`<b>${esc(w.name)}</b><br><span style="opacity:.7">${w.lat}, ${w.lon}</span>`);
   mk.addTo(group);
   group.addTo(map);
-  return { group, bounds: fp ? fp.getBounds() : L.latLngBounds([[w.lat, w.lon]]) };
+  return { group, bounds: fp ? fp.getBounds() : L.latLngBounds([[w.lat, w.lon]]), hasFootprint: !!fp };
+}
+
+// ----------------------------------------------------------------------------
+// Per-water framing (task t_ecd42a85): fitBounds on a small lake's footprint
+// settles at REGIONAL zoom in the short map container — the vertical fit
+// dominates, and maxZoom is a CAP, not a floor. Framing is therefore computed
+// explicitly: the max zoom at which the (padded) footprint fits, RAISED to a
+// size-based floor — the water's longest dimension must span at least half
+// the container's shorter side, so Collins (~0.7 km) frames at lake scale
+// (z15–16) instead of ~14. "Focus water" flies to exactly this framing.
+// ----------------------------------------------------------------------------
+// Max zoom at which the bounds fit inside the container — analytic solution
+// of Leaflet's getBoundsZoom(bounds, false), no map-state dependency.
+// Point (degenerate) bounds return a big finite zoom; callers cap it.
+function zoomForBounds(bounds, map) {
+  const size = map.getSize();
+  if (!size.x || !size.y) return 12;
+  const nw = bounds.getNorthWest(), se = bounds.getSouthEast();
+  const cy = ((nw.lat + se.lat) / 2) * Math.PI / 180;
+  const mLat = 111320;
+  const mLng = mLat * Math.cos(cy);
+  const hM = Math.abs(nw.lat - se.lat) * mLat;
+  const wM = Math.abs(nw.lng - se.lng) * mLng;
+  if (hM < 1 && wM < 1) return 18;
+  const mppMin = Math.max(hM / size.y, wM / size.x); // min m/px that fits
+  const z = Math.log2(156543.03 / (mppMin * Math.cos(cy)));
+  return Number.isFinite(z) ? z : 12;
+}
+
+// Size-based MINIMUM zoom floor: the water's longest dimension spans at
+// least ~half the container's shorter side (lake scale, not regional).
+// Marker-only waters (no footprint geometry) fall back to a small-lake
+// default so they still frame sensibly. Clamped to [10, 17].
+function waterFloorZoom(w, map) {
+  let dM = null;
+  if (MAP.waterBounds) {
+    const b = MAP.waterBounds;
+    const cy = (b.getCenter().lat * Math.PI) / 180;
+    dM = Math.max(
+      Math.abs(b.getNorthWest().lat - b.getSouthEast().lat) * 111320,
+      Math.abs(b.getNorthWest().lng - b.getSouthEast().lng) * 111320 * Math.cos(cy),
+    );
+  }
+  if (dM == null && w.radius_km) dM = 2 * w.radius_km * 1000;
+  dM = Math.max(Number(dM) || 500, 50);
+  const size = map.getSize();
+  const minPx = Math.max(Math.min(size.x, size.y), 50);
+  const phi = (w.lat * Math.PI) / 180;
+  // m/px(z) = 156543.03 / (2^z · cos φ); require dM / m/px(z) >= 0.5·minPx.
+  const z = Math.log2((156543.03 * 0.5 * minPx) / (dM * Math.cos(phi)));
+  return Math.min(17, Math.max(10, Math.ceil(z)));
+}
+
+// The zoom at which this water frames: the fit-zoom of the padded
+// footprint, raised to the floor. Point footprints use the floor outright —
+// a "fit" zoom for a single point is meaningless.
+function waterFrameZoom(w, map) {
+  const floor = waterFloorZoom(w, map);
+  if (!MAP.hasFootprint || !MAP.waterBounds) return floor;
+  const fit = zoomForBounds(MAP.waterBounds.pad(0.2), map);
+  return Math.max(fit, floor);
+}
+
+// Reframe the map onto the water. includeSpots widens the bounds to cover
+// the spot markers but never tightens past the water's own framing zoom
+// (one lonely spot must not blow the view up to street scale).
+function frameOnWater(w, { includeSpots = false, animate = false } = {}) {
+  const map = MAP.map;
+  if (!map || !w) return;
+  const zoom = waterFrameZoom(w, map);
+  let bounds = MAP.waterBounds
+    ? MAP.waterBounds.pad(0.2)
+    : L.latLngBounds([[w.lat, w.lon]]);
+  if (includeSpots && MAP.markers.length) {
+    const all = L.latLngBounds(MAP.waterBounds || L.latLngBounds([[w.lat, w.lon]]));
+    for (const m of MAP.markers) all.extend(m.getLatLng());
+    bounds = all.pad(0.3);
+    const fit = zoomForBounds(bounds, map);
+    if (Number.isFinite(fit)) zoom = Math.min(fit, zoom);
+  }
+  if (animate) map.flyTo(bounds.getCenter(), zoom, { duration: 0.6 });
+  else map.setView(bounds.getCenter(), zoom);
 }
 
 function initMapIfNeeded() {
@@ -1148,6 +1278,7 @@ async function renderMapSpots() {
     }
     MAP.waterLayer = wi.group;
     MAP.waterBounds = wi.bounds;
+    MAP.hasFootprint = !!wi.hasFootprint;
     const bounds = [];
     for (const s of spots) {
       const mk = L.marker([s.lat, s.lon]).addTo(MAP.map).bindPopup(
@@ -1157,18 +1288,10 @@ async function renderMapSpots() {
       MAP.markers.push(mk);
       bounds.push([s.lat, s.lon]);
     }
-    const all = L.latLngBounds(wi.bounds);
-    for (const b of bounds) all.extend(b);
-    if (bounds.length) {
-      // Frame the water footprint + spots together. maxZoom: fitBounds on a
-      // SINGLE point would zoom to the layer max (~300m view) — cap it so one
-      // spot still shows lake-scale context.
-      MAP.map.fitBounds(all.pad(0.3), { maxZoom: 14 });
-    } else {
-      // No spots: frame the water footprint itself at lake scale (~15–16 for
-      // the small lakes) instead of the old blind setView(zoom 12).
-      MAP.map.fitBounds(wi.bounds.pad(0.2), { maxZoom: 16 });
-    }
+    // Per-water framing (task t_ecd42a85): lake-scale floor for small lakes
+    // (fitBounds alone settles at regional zoom in the short container);
+    // spots widen the view but never tighten past the water's framing zoom.
+    frameOnWater(w, { includeSpots: true });
   }
   // Text list — always rendered; this IS the offline fallback surface.
   $("#mp-list").innerHTML = spots.length
@@ -1237,8 +1360,10 @@ $("#mp-focus").addEventListener("click", () => {
   }
   const w = mapWater();
   if (!w) return;
-  const bounds = MAP.waterBounds || (MAP.waterLayer ? MAP.waterLayer.getBounds() : null);
-  if (bounds) MAP.map.flyToBounds(bounds.pad(0.2), { maxZoom: 16, duration: 0.6 });
+  // Reframe to the water's own framing zoom (task t_ecd42a85): the
+  // min-zoom floor is what makes this actually zoom in for small lakes —
+  // the old flyToBounds(fitBounds) settled at the same regional zoom.
+  frameOnWater(w, { animate: true });
 });
 
 $("#mp-water").addEventListener("change", () => {
@@ -1432,7 +1557,7 @@ async function loadWeather() {
           ${(nws.periods || []).slice(0, 8).map((p) => `
             <div class="period">
               <span class="nm">${esc(p.name)}<br><span class="meta">${fmtTs(p.startTime)}</span></span>
-              <span>${p.temperature}°${esc(p.temperatureUnit)}</span>
+              <span>${p.temperature}°${esc(p.tempUnit)}</span>
               <span class="tx">${esc(p.shortForecast)}</span>
             </div>`).join("")}
         </div>`;
@@ -1755,119 +1880,80 @@ $("#gear-edit").addEventListener("click", async () => {
   }
 });
 
-// ---------- community (FishBrain imports + Reddit feed) ----------
-let cmWater = "";
-let cmDays = 7;
-let cmGen = 0;
+// ---------- catch import (relocated from the Community tab, t_ecd42a85) ----------
+// The "Community" concept is cut — no social feed. What survived is the
+// genuinely useful FishBrain importer, rehomed as a quiet, collapsed card
+// under the Trips tab. Machinery unchanged: fuzzy column parse + water
+// matching server-side (/api/community/fishbrain/import), batch undo here.
+// The Reddit feed UI left with the tab (its API stays, disabled by default,
+// for a later phase).
+let fbGen = 0;
 
 // Chip labels for water slugs (shorter than the full WATERS names).
-const CM_WATER_NAMES = {
+const FB_WATER_NAMES = {
   "collins-lake": "Collins Lake",
   "new-bullards-bar": "New Bullards Bar",
   "loon-lake": "Loon Lake",
   "sacramento-river-westport": "Sacramento River",
 };
 
-$("#cm-filter").addEventListener("click", (e) => {
-  const t = e.target.closest("button");
-  if (!t) return;
-  if (t.classList.contains("cm-water")) {
-    cmWater = t.dataset.water;
-    $$("#cm-filter .cm-water").forEach((b) => b.classList.toggle("active", b === t));
-  } else if (t.classList.contains("cm-days")) {
-    cmDays = parseInt(t.dataset.days, 10);
-    $$("#cm-filter .cm-days").forEach((b) => b.classList.toggle("active", b === t));
-  } else {
-    return;
-  }
-  loadCommunity();
-});
-
-function cmWaterLabel(slug) {
+function fbWaterLabel(slug) {
   if (!slug) return "Other";
-  return CM_WATER_NAMES[slug] || slug;
+  return FB_WATER_NAMES[slug] || (WATERS.find((w) => w.slug === slug) || {}).name || slug;
 }
 
-async function loadCommunity() {
-  const gen = ++cmGen;
-  const q = new URLSearchParams();
-  if (cmWater) q.set("water_slug", cmWater);
-  q.set("days", String(cmDays));
-  const fbBox = $("#cm-fb-rows");
-  const rdBox = $("#cm-rd-posts");
-  fbBox.innerHTML = `<div class="meta">Loading…</div>`;
-  rdBox.innerHTML = `<div class="meta">Loading…</div>`;
+async function loadFbImports() {
+  const gen = ++fbGen;
+  const rowsBox = $("#fb-rows");
+  const batBox = $("#fb-batches");
+  if (!rowsBox || !batBox) return;
+  rowsBox.innerHTML = `<div class="meta">Loading…</div>`;
   try {
-    const d = await api("/api/community?" + q.toString());
-    if (gen !== cmGen) return;  // superseded by a newer filter click
-    renderFbSection(d.fishbrain || {});
-    renderRdSection(d.reddit || {});
-  } catch (err) {
-    if (gen !== cmGen) return;
-    fbBox.innerHTML = `<div class="err">Community failed: ${esc(err.message)}</div>`;
-    rdBox.innerHTML = "";
-  }
-}
-
-function renderFbSection(fb) {
-  // Import batch list with per-batch Undo.
-  const batches = fb.batches || [];
-  $("#cm-fb-batches").innerHTML = batches.length
-    ? batches.map((b) => `
-      <div class="cm-batch">
+    const d = await api("/api/community?days=30");
+    if (gen !== fbGen) return;  // superseded by a newer load
+    const fb = d.fishbrain || {};
+    const batches = fb.batches || [];
+    batBox.innerHTML = batches.length
+      ? batches.map((b) => `
+      <div class="fb-batch">
         <span class="meta">batch ${esc(b.batch_id)} · ${b.row_count} rows · ${esc(fmtTs(b.imported_at))}${b.source_label ? " · " + esc(b.source_label) : ""}</span>
         <button class="danger" data-undobat="${esc(b.batch_id)}" style="padding:3px 10px">Undo</button>
       </div>`).join("")
-    : "";
-
-  const rows = fb.rows || [];
-  $("#cm-fb-rows").innerHTML = rows.length
-    ? rows.map((r) => `
-      <div class="cm-entry">
+      : "";
+    const rows = fb.rows || [];
+    rowsBox.innerHTML = rows.length
+      ? rows.map((r) => `
+      <div class="fb-entry">
         <div><strong>${esc(r.species || "(unknown species)")}</strong>
-          <span class="chip">${esc(cmWaterLabel(r.water))}</span></div>
+          <span class="chip">${esc(fbWaterLabel(r.water))}</span></div>
         <div class="meta">${r.date ? esc(r.date) : "undated"}${r.weight_lb != null ? ` · ${r.weight_lb} lb` : ""}${r.length_in != null ? ` · ${r.length_in} in` : ""}${r.location ? ` · ${esc(r.location)}` : ""}</div>
         ${r.notes ? `<div class="meta">${esc(r.notes)}</div>` : ""}
         ${r.photo_url ? `<div class="meta">📷 <a href="${esc(r.photo_url)}" target="_blank" rel="noopener noreferrer">photo</a></div>` : ""}
       </div>`).join("")
-    : `<div class="meta">No imports yet — paste a FishBrain export.</div>`;
+      : `<div class="meta">No imports yet — paste a FishBrain export above.</div>`;
+  } catch (err) {
+    if (gen !== fbGen) return;
+    rowsBox.innerHTML = `<div class="err">Import list failed: ${esc(err.message)}</div>`;
+    batBox.innerHTML = "";
+  }
 }
 
-function renderRdSection(rd) {
-  const badge = $("#cm-rd-badge");
-  const subs = (rd.subs || []).map((s) => "r/" + s).join(", ");
-  $("#cm-rd-subs").textContent = subs ? "(" + subs + ")" : "";
-  const box = $("#cm-rd-posts");
-  if (!rd.enabled) {
-    badge.textContent = "disabled";
-    box.innerHTML = `<div class="meta cm-muted">${esc(rd.notice || "Reddit feed: configure REDDIT_CLIENT_ID + REDDIT_CLIENT_SECRET in Portainer to enable.")}</div>`;
-    return;
+// Lazy: the card is collapsed by default — load on first expand, and again
+// after import/undo (which set dataset.loaded directly).
+$("#fb-import-details").addEventListener("toggle", () => {
+  const d = $("#fb-import-details");
+  if (d.open && !d.dataset.loaded) {
+    d.dataset.loaded = "1";
+    loadFbImports();
   }
-  badge.textContent = rd.stale ? "stale" : "live";
-  let html = "";
-  if (rd.stale) {
-    html += `<div class="stale">Feed stale (last fetched ${esc(fmtTs(rd.fetched_at)) || "?"}) — Reddit unreachable.${rd.error ? ` ${esc(rd.error)}` : ""}</div>`;
-  }
-  const posts = rd.posts || [];
-  html += posts.length
-    ? posts.map((p) => `
-      <a class="cm-entry cm-link" href="${esc(p.permalink)}" target="_blank" rel="noopener noreferrer">
-        <div><strong>${esc(p.title)}</strong>
-          <span class="chip">r/${esc(p.sub)}</span>
-          <span class="chip">${esc(cmWaterLabel(p.matched_water))}</span></div>
-        <div class="meta">u/${esc(p.author)} · ${esc(fmtTs(p.created_utc))}</div>
-        ${p.selftext_excerpt ? `<div class="meta">${esc(p.selftext_excerpt)}</div>` : ""}
-      </a>`).join("")
-    : `<div class="meta">No posts in this window.</div>`;
-  box.innerHTML = html;
-}
+});
 
-$("#cm-fb-import-btn").addEventListener("click", async () => {
-  const ta = $("#cm-fb-text");
+$("#fb-import-btn").addEventListener("click", async () => {
+  const ta = $("#fb-text");
   const text = ta.value.trim();
-  const sum = $("#cm-fb-summary");
+  const sum = $("#fb-summary");
   if (!text) { sum.textContent = "Nothing to import."; return; }
-  const btn = $("#cm-fb-import-btn");
+  const btn = $("#fb-import-btn");
   btn.disabled = true;
   sum.textContent = "Importing…";
   try {
@@ -1886,7 +1972,8 @@ $("#cm-fb-import-btn").addEventListener("click", async () => {
     ta.value = "";
     sum.textContent = `Imported ${body.imported}, skipped ${body.skipped} (batch ${body.batch_id})`;
     invalidateApiFamily("/api/community"); // raw fetch above bypasses api()'s hook
-    await loadCommunity();
+    $("#fb-import-details").dataset.loaded = "1";
+    await loadFbImports();
   } catch (err) {
     sum.textContent = "Import failed: " + err.message;
   } finally {
@@ -1894,43 +1981,17 @@ $("#cm-fb-import-btn").addEventListener("click", async () => {
   }
 });
 
-$("#cm-fb-batches").addEventListener("click", async (e) => {
+$("#fb-batches").addEventListener("click", async (e) => {
   const t = e.target.closest("[data-undobat]");
   if (!t) return;
   if (!confirm("Remove this import batch?")) return;
   try {
     await api(`/api/community/fishbrain/import/${encodeURIComponent(t.dataset.undobat)}`, { method: "DELETE" });
-    $("#cm-fb-summary").textContent = "Batch removed.";
-    await loadCommunity();
+    $("#fb-summary").textContent = "Batch removed.";
+    await loadFbImports();
   } catch (err) {
     alert("Failed: " + err.message);
   }
-});
-
-// ---------- chat (stub) ----------
-async function loadChatBadge() {
-  const hz = await api("/healthz");
-  $("#chat-badge").textContent = hz.chat_enabled ? "enabled" : "disabled (phase 2)";
-}
-
-$("#chat-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const input = $("#chat-input");
-  const msg = input.value.trim();
-  if (!msg) return;
-  input.value = "";
-  const log = $("#chat-log");
-  log.insertAdjacentHTML("beforeend", `<div class="msg me">${esc(msg)}</div>`);
-  log.scrollTop = log.scrollHeight;
-  let reply;
-  try {
-    const out = await api("/api/chat", { method: "POST", body: JSON.stringify({ message: msg }) });
-    reply = `${out.reply}${out.enabled ? "" : "\n(set HERMES_CHAT_ENDPOINT to enable)"}`;
-  } catch (err) {
-    reply = "Chat error: " + err.message;
-  }
-  log.insertAdjacentHTML("beforeend", `<div class="msg bot">${esc(reply)}</div>`);
-  log.scrollTop = log.scrollHeight;
 });
 
 boot().catch((e) => {

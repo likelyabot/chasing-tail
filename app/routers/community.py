@@ -1,6 +1,13 @@
-"""Community tab API: FishBrain manual imports + optional Reddit feed.
+"""Catch-import API: FishBrain manual imports (the relocated importer).
 
-GET    /api/community?water_slug=&days=7   unified bundle (both sources)
+The Community TAB was cut (task t_ecd42a85) — the "community" concept
+overpromised a social feed. What remained genuinely useful is the FishBrain
+CSV/JSON importer (fuzzy column parse, water matching, batch undo), now
+surfaced as a quiet "Import catches" card under the Trips tab. These
+endpoints keep their /api/community paths (stable contract; the Reddit feed
+API stays behind them, disabled by default, for a later phase).
+
+GET    /api/community?water_slug=&days=7   FishBrain imports + Reddit feed bundle
 POST   /api/community/fishbrain/import     paste a FishBrain CSV/JSON export
 DELETE /api/community/fishbrain/import/{batch_id}   undo an import batch
 """

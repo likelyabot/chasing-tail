@@ -88,10 +88,6 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 .hourbar { display: flex; align-items: flex-end; gap: 2px; height: 64px; margin: 10px 0; }
 .hourbar .bar { flex: 1; background: linear-gradient(to top, #2e6f57, #5fbf8a); border-radius: 2px 2px 0 0; min-height: 3px; opacity: .85; }
 .hourbar .bar.wind { background: linear-gradient(to top, #8a6a2e, #e8b45a); opacity: .7; }
-.chat-log { max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-.msg { max-width: 78%; padding: 8px 12px; border-radius: 12px; font-size: .93rem; white-space: pre-wrap; }
-.msg.me { align-self: flex-end; background: var(--panel2); border: 1px solid var(--border); }
-.msg.bot { align-self: flex-start; background: #14352a; border: 1px solid #2a5a45; }
 #gear-result .card h3 { margin-top: 0; }
 #gear-editor .gear-row { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
 #gear-editor .gear-row input { flex: 1; min-width: 110px; }
@@ -101,16 +97,14 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 #gear-editor .gear-actions { margin-top: 12px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 #gear-editor .gear-actions .spacer { flex: 1; }
 #gear-error { margin: 10px 0; }
-/* community tab */
-.cm-water.active, .cm-days.active { color: var(--accent); border-color: var(--border); background: var(--panel2); }
-.cm-importbox { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
-.cm-importbox textarea { width: 100%; min-height: 90px; resize: vertical; }
-.cm-batch { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
-.cm-entry { padding: 8px 0; border-top: 1px dashed var(--border); font-size: .93rem; }
-.cm-entry:first-child { border-top: 0; }
-.cm-link { color: inherit; text-decoration: none; display: block; }
-.cm-link:hover strong { color: var(--accent); }
-.cm-muted { color: var(--dim); font-style: italic; }
+/* Relocated FishBrain import card under the Trips tab (task t_ecd42a85):
+   quiet, collapsed by default — an honest utility, not a social feed. */
+.fb-import summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.fb-import summary::marker { color: var(--accent); }
+.fb-import textarea { width: 100%; min-height: 90px; resize: vertical; margin-top: 10px; }
+.fb-batch { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.fb-entry { padding: 8px 0; border-top: 1px dashed var(--border); font-size: .93rem; }
+.fb-entry:first-child { border-top: 0; }
 /* trip plan panel — lazy "in season + regs" on each trip card */
 .plan { margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); }
 .plan summary { cursor: pointer; padding: 8px 12px; color: var(--accent); font-weight: 600; font-size: .9rem; user-select: none; }
@@ -212,11 +206,6 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 /* Water-body indicator (task t_3e3437bb): blue water-drop divIcon — the
    className strips Leaflet's stock white box on .leaflet-div-icon. */
 .water-drop { background: none; border: none; }
-.water-tip {
-  background: rgba(10, 14, 12, .92); color: #cfe8ff; border: 1px solid #2f7fd0;
-  border-radius: 7px; padding: 3px 8px; font-size: .78rem; font-weight: 600;
-}
-.water-tip.leaflet-tooltip-top::before { border-top-color: #2f7fd0; }
 .spot-row {
   display: flex; align-items: center; gap: 10px; padding: 7px 0;
   border-top: 1px dashed var(--border); font-size: .93rem;
@@ -224,6 +213,35 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
 .spot-row:first-child { border-top: 0; }
 .spot-row .pin { color: var(--accent2); }
 .spot-row .grow { flex: 1; min-width: 0; }
+
+/* Trip-card "…" overflow menu (task t_ecd42a85): secondary actions (photos,
+   map, edit, delete) live in a small anchored menu so the card face stays
+   2 controls + the two disclosure panels. */
+.more-wrap { position: relative; }
+.trip-more { font-size: 1.15rem; line-height: 1; padding: 4px 12px; letter-spacing: 1px; }
+.trip-menu {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 30;
+  display: flex; flex-direction: column; gap: 4px;
+  background: #101b16; border: 1px solid #2a3a30; border-radius: 8px;
+  padding: 6px; min-width: 130px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.trip-menu button { text-align: left; white-space: nowrap; }
+
+/* Permanent water-name label on the map (task t_ecd42a85): the water body
+   must be identifiable at a glance — dark pill, always visible. */
+.leaflet-tooltip.water-label {
+  background: rgba(14, 21, 18, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 6px;
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.85rem;
+  padding: 3px 9px;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.leaflet-tooltip.water-label::before { border-top-color: rgba(14, 21, 18, 0.88); }
 /* ---------- PWA: connectivity banner + regs staleness ---------- */
 /* Sticky above the header (z 5); red = offline, amber = transient stale flash. */
 .net-banner {

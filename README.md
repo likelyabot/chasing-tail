@@ -48,7 +48,7 @@ the GHCR image with `pull_policy: always` — see that repo's
 - `GET/POST/PATCH/DELETE /api/catches[/{id}]` — catch CRUD (nested under trips)
 - `GET/PUT/DELETE /api/gear` — tackle list (editable in UI; resets to repo defaults)
 - `GET /api/weather/{water_slug}` — NWS forecast + Open-Meteo hourly + USGS gauge + lunar phase (computed locally)
-- `GET /api/community?water_slug=&days=7` — Community tab: FishBrain imports + Reddit feed (both water/recency-filtered)
+- `GET /api/community?water_slug=&days=7` — catch-import bundle: FishBrain imports + Reddit feed (both water/recency-filtered)
 - `POST /api/community/fishbrain/import` — paste a FishBrain CSV/JSON export (fuzzy column detection, tolerant dates; unparseable rows skipped + counted)
 - `DELETE /api/community/fishbrain/import/{batch_id}` — undo an import batch
 - `GET /api/recommend?water_slug=&date=&species=&live_weather=` — rule-based plan
@@ -74,10 +74,16 @@ Interactive docs: `http://localhost:8000/docs`.
   is served with `stale: true` and its `fetched_at` timestamp; with no cache
   at all the panel shows an explicit error instead of crashing.
 
-## Community tab (FishBrain + Reddit)
+## Catch import (FishBrain, relocated from the Community tab)
+
+The "Community" tab was cut (task t_ecd42a85) — it overpromised a social
+feed. What survived is the genuinely useful FishBrain importer, rehomed as
+a quiet, collapsed **"Import catches"** card under the Trips tab (the
+Reddit feed UI left with the tab; its API stays, disabled by default, for
+a later phase).
 
 - **FishBrain (manual):** the user exports his own journal/catches on his
-  phone and pastes the CSV/JSON into the Community tab. `POST
+  phone and pastes the CSV/JSON into the Import catches card. `POST
   /api/community/fishbrain/import` detects columns fuzzily (case-insensitive,
   punctuation-stripped variants: `species|fish|species_name`, `date|time|created`,
   `weight|wt|lbs`, `length|inches`, `location|spot|water|area`, `notes|comments|details`,
@@ -90,7 +96,8 @@ Interactive docs: `http://localhost:8000/docs`.
 - **Reddit (optional, official API):** enabled only when `REDDIT_CLIENT_ID`
   + `REDDIT_CLIENT_SECRET` are both set (OAuth2 client_credentials, free
   personal "script" app). Otherwise the API reports `reddit.enabled: false`
-  and the UI shows a muted configure notice — disabled, not errored.
+  — disabled, not errored. The feed has no UI surface anymore (removed with
+  the Community tab); the API remains for a later phase.
   Fetch-on-request with the weather-style file cache: 15-min TTL, ≤4 feed
   requests per poll (`/r/{sub}/hot`), 429 + Retry-After honored, Reddit down
   ⇒ last good feed served with `stale: true`, never a 500. Posts are stored
@@ -133,7 +140,11 @@ python3 scripts/smoke_test.py http://localhost:8090
 
 Covers: healthz, user creation, trip+catch CRUD round-trip, live NWS weather
 for Collins Lake, the kayak gate, the gear edit round-trip (PUT/422/
-DELETE + restore), and the Community tab (FishBrain CSV/JSON import with
+DELETE + restore), the relocated FishBrain import (CSV/JSON import with
 fuzzy columns + tolerant dates + water matching + batch undo, unified GET
 filters, Reddit disabled path, hermetic parser/matching fixtures — no live
-Reddit calls). Leaves the DB as found.
+Reddit calls), and the trim/tier-1/quick-win regressions (nav has no
+Community/Chat tabs, relocated import card under Trips, no composite
+wx-fit score in the UI, map min-zoom floor + permanent water label,
+tempUnit chip contract, horse-free page title, trip-card overflow menu +
+human dates). Leaves the DB as found.

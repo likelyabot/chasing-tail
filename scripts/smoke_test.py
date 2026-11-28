@@ -26,8 +26,9 @@ Verifies the acceptance criteria:
      pure function app.services.lunar.moon_phase reproduces three published
      almanac dates (2026-11-09 new, 2026-11-24 full, 2026-12-09 new) within
      tolerance via direct import (no server needed for those checks)
-  10. community: FishBrain CSV+JSON import (fuzzy columns, tolerant dates,
-      water matching, batch undo), unified GET filters, Reddit disabled path
+  10. catch import (relocated from the Community tab, task t_ecd42a85):
+      FishBrain CSV+JSON import (fuzzy columns, tolerant dates, water
+      matching, batch undo), unified GET filters, Reddit disabled path
       (env unset), hermetic parser/matching fixtures (no live Reddit calls)
   11. live conditions (task t_04a00997):
       - /api/conditions/<slug>: USGS IV block for NBB (site 11413515) +
@@ -75,11 +76,26 @@ Verifies the acceptance criteria:
         (exactly 12 months -> not stale, +1 day -> stale with the CDFW/July
         warning, backdated fixture -> stale, refreshed seed -> clears,
         corrupt date -> no raise)
+  17. trim + tier-1 + quick wins (task t_ecd42a85):
+      - approved cuts: Community tab gone from nav/page (FishBrain import
+        relocated to a quiet collapsed card UNDER the Trips tab — import
+        machinery + batch undo preserved; community feed UI gone), wx-fit
+        COMPOSITE score no longer rendered in the UI (honest activity
+        labels kept; score stays in the API for tie-breaking), trip cards
+        collapsed to primary actions + "…" overflow menu + human-readable
+        dates (not raw ISO), Chat tab hidden (dead phase-2 placeholder;
+        the /api/chat stub API remains for a later phase)
+      - tier-1 map framing: per-water framing with a MIN-ZOOM FLOOR
+        (small lakes frame at lake scale, not regional) + visible permanent
+        water-name label; "Focus water" reframes via the same framer
+      - quick wins: forecast chips render the unit from the API's tempUnit
+        field (FE/BE contract), page <title> is proper (no horse emoji)
 Exit code 0 = all pass.
 """
 import base64
 import json
 import os
+import re
 import struct
 import sys
 import time
@@ -1182,6 +1198,104 @@ def test_shell_hardening(BASE):
           and "regsMetaLocallyStale" in ajtxt, "")
 
 
+def test_trim_tier1_quickwins(BASE):
+    """17. Trim + tier-1 + quick wins (task t_ecd42a85).
+
+    Approved cuts:
+      - Community tab removed from the nav (the FishBrain import is
+        relocated to a quiet collapsed card under the Trips tab; import
+        machinery + batch undo preserved — API coverage lives in the
+        catch-import section above)
+      - wx-fit COMPOSITE score no longer exposed in the UI (individual
+        factors stay as display-only notes; the score remains in the API
+        for tie-breaking)
+      - trip cards collapsed to primary actions + a "…" overflow menu,
+        with human-readable dates (not raw ISO)
+      - Chat tab hidden (dead phase-2 placeholder; the /api/chat stub
+        stays for a later phase)
+    Tier-1: per-water map framing with a MIN-ZOOM FLOOR + a visible
+    permanent water-name label; "Focus water" reframes via the framer.
+    Quick wins: proper page title (no horse emoji); forecast chips render
+    the unit from the API's tempUnit field (FE/BE contract).
+    """
+    html_src = open(os.path.join(_REPO_ROOT, "app", "static", "index.html"), encoding="utf-8").read()
+    js_src = open(os.path.join(_REPO_ROOT, "app", "static", "app.js"), encoding="utf-8").read()
+    css_src = open(os.path.join(_REPO_ROOT, "app", "static", "style.css"), encoding="utf-8").read()
+
+    # --- cut 1: Community tab gone, import relocated under Trips -----------
+    check("trim: nav has no Community tab", 'data-tab="community"' not in html_src)
+    check("trim: no Community section in the page", 'id="tab-community"' not in html_src)
+    check("trim: relocated import card lives INSIDE the Trips section",
+          'id="fb-import-details"' in html_src
+          and html_src.index('id="tab-trips"') < html_src.index('id="fb-import-details"')
+          and html_src.index('id="fb-import-details"') < html_src.index('id="tab-plan"'),
+          "(import card missing or not inside the Trips section)")
+    check("trim: import card is quiet (collapsed <details>)",
+          '<details class="card fb-import" id="fb-import-details">' in html_src)
+    check("trim: import machinery wired (import + batch undo)",
+          '"#fb-import-btn"' in js_src and '"#fb-text"' in js_src
+          and "data-undobat" in js_src and "loadFbImports" in js_src
+          and "/api/community/fishbrain/import" in js_src,
+          "(import/undo wiring missing from app.js)")
+    check("trim: community feed UI gone (no cm-* widgets, no Reddit pane)",
+          'id="cm-' not in html_src and "cm-rd-posts" not in js_src
+          and "CM_WATER_NAMES" not in js_src and "loadCommunity" not in js_src)
+
+    # --- cut 2: no composite wx-fit score in the UI -------------------------
+    check("trim: no composite score rendered in the plan panel",
+          "score ${s.score}" not in js_src)
+    check("trim: no composite score rendered in the briefing",
+          'score ${s.score ?? "?"}' not in js_src)
+    check("trim: honest activity labels still shown (display-only factors)",
+          "(${esc(s.activity)})" in js_src and '(${esc(s.activity || "?")})' in js_src)
+
+    # --- cut 3: trip-card collapse ------------------------------------------
+    check("trim: trip card has a '…' overflow menu",
+          'data-more="' in js_src and 'class="trip-menu"' in js_src
+          and ".trip-menu" in css_src and "closeTripMenus" in js_src)
+    check("trim: overflow still exposes photos/map/edit/delete",
+          all(k in js_src for k in ('data-photonew="', 'data-openmap="',
+                                    'data-edittrip="', 'data-deltrip="')))
+    check("trim: trip card renders human dates (fmtDate, not raw ISO)",
+          "function fmtDate(" in js_src and "${esc(fmtDate(t.date))}" in js_src)
+
+    # --- cut 4: Chat tab hidden ---------------------------------------------
+    check("trim: nav has no Chat tab", 'data-tab="chat"' not in html_src)
+    check("trim: no Chat section in the page", 'id="tab-chat"' not in html_src)
+    check("trim: chat JS/CSS gone from the SPA",
+          "loadChatBadge" not in js_src and '#chat-form' not in js_src
+          and ".chat-log" not in css_src)
+
+    # --- tier-1: map framing -------------------------------------------------
+    check("map: min-zoom floor + per-water framing helpers present",
+          "function zoomForBounds(" in js_src and "function waterFloorZoom(" in js_src
+          and "function waterFrameZoom(" in js_src and "function frameOnWater(" in js_src)
+    check("map: initial framing uses the floor-aware framer",
+          "frameOnWater(w, { includeSpots: true })" in js_src)
+    check("map: Focus water reframes via the floor-aware framer",
+          "frameOnWater(w, { animate: true })" in js_src)
+    check("map: visible permanent water-name label",
+          'className: "water-label", permanent: true' in js_src
+          and ".leaflet-tooltip.water-label" in css_src)
+
+    # --- quick win: tempUnit FE/BE contract ----------------------------------
+    check("chips: UI reads the API's tempUnit field (contract fix)",
+          "p.tempUnit" in js_src and "p.temperatureUnit" not in js_src)
+    st, wx = req("GET", "/api/weather/collins-lake")
+    nws = as_dict(wx).get("nws", {}) if st == 200 else {}
+    periods = nws.get("periods", [])
+    check("chips: API periods carry tempUnit (FE/BE contract)",
+          st == 200 and len(periods) > 0 and all("tempUnit" in p for p in periods),
+          f"(st={st} n_periods={len(periods)})")
+
+    # --- quick win: proper page title ----------------------------------------
+    m = re.search(r"<title>(.*?)</title>", html_src, re.S)
+    title = m.group(1).strip() if m else ""
+    check("title: proper title, no horse emoji",
+          "Chasing Tail(s)" in title and "\U0001F434" not in title,
+          f"(title={title!r})")
+
+
 def main():
     print(f"Chasing Tail(s) smoke test -> {BASE}")
 
@@ -1827,6 +1941,9 @@ def main():
 
     # 16. shell hardening (task t_d4814b4e): PWA (manifest + SW) + regs staleness.
     test_shell_hardening(BASE)
+
+    # 17. trim + tier-1 + quick wins (task t_ecd42a85).
+    test_trim_tier1_quickwins(BASE)
 
     # 10. cleanup: delete catch + trip
     st, _ = req("DELETE", f"/api/catches/{catch_id}")

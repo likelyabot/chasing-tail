@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chasing Tail(s) — trip planner</title>
+<title>Chasing Tail(s) — LAN fishing trip planner</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
 <!-- PWA: installable (standalone) + offline-capable (sw.js, registered
@@ -31,8 +31,6 @@
     <button data-tab="map">Map</button>
     <button data-tab="weather">Weather</button>
     <button data-tab="gear">Gear</button>
-    <button data-tab="community">Community</button>
-    <button data-tab="chat">Chat</button>
   </nav>
 </header>
 <main>
@@ -56,6 +54,25 @@
       <div class="wide"><button type="submit">Add trip</button></div>
     </form>
     <div id="trip-list"></div>
+
+    <!-- Relocated FishBrain import (task t_ecd42a85): the Community tab's
+         import box moved here as a quiet, collapsed card — no social feed,
+         just an honest "paste your export" utility. The machinery (fuzzy
+         column parse, water matching, batch undo) is unchanged on the API. -->
+    <details class="card fb-import" id="fb-import-details">
+      <summary>📥 Import catches (FishBrain export)</summary>
+      <div class="meta">Paste a FishBrain CSV or JSON export below. Columns are
+        matched loosely (species / date / weight / location / notes), dates are
+        parsed tolerantly, and each import lands in an undoable batch.</div>
+      <textarea id="fb-text" rows="4" spellcheck="false"
+        placeholder="species,date,weight,location,notes&#10;Rainbow,2026-11-20,4.5,Collins Lake north bay,dawn bite"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button id="fb-import-btn">Import</button>
+        <span id="fb-summary" class="meta"></span>
+      </div>
+      <div id="fb-batches"></div>
+      <div id="fb-rows"></div>
+    </details>
   </section>
 
   <!-- ===================== PLAN ===================== -->
@@ -108,49 +125,6 @@
     <div id="gear-editor" hidden></div>
   </section>
 
-  <!-- ===================== COMMUNITY ===================== -->
-  <section id="tab-community" class="tab hidden">
-    <h2>Community</h2>
-    <div class="card row" id="cm-filter">
-      <button class="ghost cm-water active" data-water="">All waters</button>
-      <button class="ghost cm-water" data-water="collins-lake">Collins Lake</button>
-      <button class="ghost cm-water" data-water="new-bullards-bar">New Bullards Bar</button>
-      <button class="ghost cm-water" data-water="loon-lake">Loon Lake</button>
-      <button class="ghost cm-water" data-water="sacramento-river-westport">Sacramento River</button>
-      <span class="spacer"></span>
-      <button class="ghost cm-days active" data-days="7">7d</button>
-      <button class="ghost cm-days" data-days="30">30d</button>
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0">FishBrain <span class="badge">mine</span></h3>
-      <div id="cm-fb-import" class="cm-importbox">
-        <textarea id="cm-fb-text" rows="5"
-          placeholder="Paste a FishBrain export (CSV or JSON) — species/date/weight/length/location/notes columns are auto-detected."></textarea>
-        <div class="row" style="margin-top:8px">
-          <button id="cm-fb-import-btn">Import</button>
-          <span id="cm-fb-summary" class="meta"></span>
-        </div>
-        <div id="cm-fb-batches"></div>
-      </div>
-      <div id="cm-fb-rows"></div>
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0">Reddit <span class="meta" id="cm-rd-subs"></span> <span class="badge" id="cm-rd-badge">…</span></h3>
-      <div id="cm-rd-posts"></div>
-    </div>
-  </section>
-
-  <!-- ===================== CHAT ===================== -->
-  <section id="tab-chat" class="tab hidden">
-    <h2>Chat <span class="badge" id="chat-badge">…</span></h2>
-    <div class="card">
-      <div id="chat-log" class="chat-log"></div>
-      <form id="chat-form" class="row">
-        <input id="chat-input" placeholder="Ask about a trip…" autocomplete="off">
-        <button type="submit">Send</button>
-      </form>
-    </div>
-  </section>
 </main>
 <!-- Leaflet BEFORE app.js: the map tab checks `typeof L === "undefined"` at
      render time, so a failed CDN load simply flips the map to its offline

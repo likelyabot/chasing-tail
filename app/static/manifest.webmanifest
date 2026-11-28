@@ -1,7 +1,7 @@
 {
   "name": "Chasing Tail(s)",
   "short_name": "Tail(s)",
-  "description": "LAN fishing trip planner — trips, regs, weather, gear, community.",
+  "description": "LAN fishing trip planner — trips, regs, weather, gear, catch import.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
