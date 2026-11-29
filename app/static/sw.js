@@ -339,9 +339,14 @@ async function cdnStrategy(req) {
 
 // Top-level navigations: network-first, fall back to the precached shell.
 async function navigationStrategy(req) {
+  // Only the SPA ROOT belongs in the shell cache. Storing ANY 2xx
+  // navigation under the "/" key meant visiting /docs poisoned the offline
+  // app shell (gate review R1-H5). Non-root navigations still get the
+  // network response (online) or the shell fallback (offline).
+  const isSpaRoot = new URL(req.url).pathname === "/";
   try {
     const fresh = await fetch(req);
-    if (fresh && fresh.ok) {
+    if (fresh && fresh.ok && isSpaRoot) {
       // Store under the canonical "/" key so ANY landing URL (/?x=1) can
       // fall back to it offline.
       const cache = await caches.open(SHELL_CACHE);
@@ -384,6 +389,9 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   // Cross-origin Leaflet (css/js): SWR so the map tab works offline after
-  // the first connected visit.
+  // the first connected visit. Nothing else reaches this branch anymore —
+  // same-origin leftovers are handed back to the browser (gate review
+  // R1-LOW: the catch-all SWR-cached arbitrary same-origin URLs).
+  if (!isLeafletCdn(req)) return;
   event.respondWith(cdnStrategy(req));
 });
