@@ -3,7 +3,7 @@
 GET /api/conditions/<water_slug> ->
     {
       "water": "<slug>",
-      "usgs": {site, name, label, stage_ft, flow_cfs, temp_f, flow_prev_cfs,
+      "usgs": {site, name, label, stage_ft, flow_cfs, temp_c, flow_prev_cfs,
                as_of_iso, age_hours, qualifiers, status, stale, note,
                secondary?: {...}} | null,   # null = no USGS gauge (never fabricated)
       "pressure": {hpa, inhg, trend, window_hours, delta_hpa, as_of_local} | null,

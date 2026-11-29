@@ -7,16 +7,23 @@ each monitored water:
 
     new-bullards-bar          -> 11413515  NEW BULLARDS BAR RES (pool stage)
     sacramento-river-westport -> 11389500  SACRAMENTO R A COLUSA
-                                 (discharge; stage/temp only if USGS streams them)
+                                 (gage height + discharge; verified live 2026-11-28)
                                   secondary 11389390 (upper reach, Moulton Weir)
     collins-lake / loon-lake  -> NO USGS gauge (verified 2026-11-23) -> None
 
 Verified query form (tested 2026-11-25):
     https://waterservices.usgs.gov/nwis/iv/?format=json&sites=<id>
-        &parameterCd=00010,00065,00015&period=P7D
+        &parameterCd=00060,00065,00010,00015&period=P7D
 
-Parameter codes (NWIS UnitValues vocabulary):
-    00010 = gage height (ft)   00065 = discharge (cfs)   00015 = water temp (deg F)
+Parameter codes (MODERN NWIS IV service vocabulary — verified live 2026-11-28):
+    00010 = gage height (ft)   00065 = gage height (ft)   00015 = water temp (deg C)
+    00060 = discharge (cfs)
+
+WARNING (gate review R1-H3, verified against the live IV endpoint 2026-11-28):
+the modern IV service describes 00065 as "Gage height, feet" (unit ft) —
+consistent across sites 11389500 and 01491000, and matching the OGC reader's
+mapping in weather.py ("00065": "Gage height"). Legacy NWIS tables listed
+00065 as discharge; do NOT map it to flow_cfs. Discharge is 00060.
 
 Observed response shape (verified 2026-11-26 against 11389500):
     value.timeSeries[].variable.variableCode[0].value  -> parameter code
@@ -49,11 +56,17 @@ log = logging.getLogger(__name__)
 IV_BASE = "https://waterservices.usgs.gov/nwis/iv/"
 PERIOD = "P7D"  # NBB gauge reports infrequently; 7-day window keeps "updated Xh/Xd ago" meaningful
 
-# NWIS parameter code -> payload field (verified mapping, task spec 2026-11-25).
+# NWIS parameter code -> payload field (modern IV service vocabulary,
+# verified live 2026-11-28 — see module docstring WARNING: 00065 is gage
+# HEIGHT in the modern service, not discharge; gate review R1-H3).
 PARAM_FIELD = {
     "00010": "stage_ft",
-    "00065": "flow_cfs",
-    "00015": "temp_f",
+    "00065": "stage_ft",
+    "00060": "flow_cfs",
+    # NWIS 00015 is officially degrees CELSIUS (no monitored site currently
+    # streams it — verified live 2026-11-28 — but the field name must not
+    # lie about the unit if one ever does).
+    "00015": "temp_c",
 }
 
 # Headline gauge per water. Slugs absent here (collins-lake, loon-lake) have
@@ -72,15 +85,17 @@ SITE_SPECS = {
             "site": "11389500",
             "name": "SACRAMENTO R A COLUSA CA",
             "label": "Sac @ Colusa",
-            # Stage (00010) and temp (00015) requested too, but USGS currently
-            # streams only 00065 for this site — missing params come back null.
-            "params": ["00065", "00010", "00015"],
+            # USGS streams 00060 (discharge, cfs) + 00065 (gage height, ft)
+            # for this site (verified live 2026-11-28: 4890 cfs / 40.24 ft);
+            # 00010/00015 come back null when not streamed — missing params
+            # never fabricate a value.
+            "params": ["00060", "00065", "00010", "00015"],
         },
         "secondary": {
             "site": "11389390",
             "name": "SACRAMENTO R OPPOSITE MOULTON WEIR CA",
             "label": "Upper reach (Moulton Weir)",
-            "params": ["00065", "00010"],
+            "params": ["00060", "00065", "00010"],
         },
     },
 }
@@ -159,7 +174,7 @@ def _assemble(site: str, spec: dict, parsed: dict, status: str, stale: bool,
         "label": spec["label"],
         "stage_ft": None,
         "flow_cfs": None,
-        "temp_f": None,
+        "temp_c": None,
         "flow_prev_cfs": None,  # prior reading — feeds the "flow rising" alert
         "as_of_iso": None,
         "age_hours": None,
@@ -170,11 +185,18 @@ def _assemble(site: str, spec: dict, parsed: dict, status: str, stale: bool,
     }
     latest_dt = None
     quals: set = set()
-    for code, data in parsed.items():
+    # Process the canonical stage code (00010) before 00065: the modern IV
+    # service can stream BOTH as gage height, and the canonical series wins
+    # (gate review R1-H3).
+    code_order = {"00010": 0, "00065": 1, "00060": 2, "00015": 3}
+    for code in sorted(parsed, key=lambda c: code_order.get(c, 99)):
+        data = parsed[code]
         field = PARAM_FIELD.get(code)
         pts = data.get("points") or []
         if field is None or not pts:
             continue
+        if field == "stage_ft" and block["stage_ft"] is not None:
+            continue  # shadowed stage series — keep the canonical value
         last_dt, last_v, last_q = pts[-1]
         block[field] = round(last_v, 2)
         if field == "flow_cfs" and len(pts) >= 2:
@@ -218,7 +240,12 @@ async def fetch_site(spec: dict, client: httpx.AsyncClient | None = None) -> dic
                 continue
             r.raise_for_status()
             payload = r.json()
-            _write_cache(cache_key, payload)
+            # Embed the fetch timestamp INSIDE the cached payload (weather.py
+            # cache convention): _read_cache ages on raw["_fetched_ts"], so a
+            # bare IV payload would compute age≈epoch and be permanently
+            # "stale" — the "cached" (fresh) branch would be dead code
+            # (gate review R1-MED).
+            _write_cache(cache_key, {**payload, "_fetched_ts": time.time()})
             parsed = parse_iv_payload(payload)
             status, stale = "live", False
             break

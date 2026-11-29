@@ -363,7 +363,7 @@ def test_conditions(base):
                       usgs.get("site") == site_expect[slug], f"(got {usgs.get('site')!r})")
                 if usgs.get("status") not in ("no_recent_reading", "no_data"):
                     check(f"conditions {slug}: at least one real reading",
-                          any(usgs.get(f) is not None for f in ("stage_ft", "flow_cfs", "temp_f")),
+                          any(usgs.get(f) is not None for f in ("stage_ft", "flow_cfs", "temp_c")),
                           f"(got {usgs!r:.160})")
                     check(f"conditions {slug}: as_of_iso + age_hours present",
                           isinstance(usgs.get("as_of_iso"), str) and usgs["as_of_iso"]

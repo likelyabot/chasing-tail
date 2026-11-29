@@ -373,9 +373,9 @@ function usgsLine(u) {
   if (u.status === "no_recent_reading") return `${esc(u.label)}: no recent USGS reading`;
   if (u.status === "no_data") return `${esc(u.label)}: USGS unavailable — no live or cached data`;
   const bits = [];
-  if (u.stage_ft != null) bits.push(`pool ${fmtNum(u.stage_ft)} ft`);
+  if (u.stage_ft != null) bits.push(`stage ${fmtNum(u.stage_ft)} ft`);
   if (u.flow_cfs != null) bits.push(`${fmtNum(u.flow_cfs)} cfs`);
-  if (u.temp_f != null) bits.push(`${fmtNum(u.temp_f)}°F`);
+  if (u.temp_c != null) bits.push(`${fmtNum(u.temp_c)}°C`);
   let line = esc(u.label) + (bits.length ? " " + bits.join(" · ") : " (no reading in window)");
   if (u.qualifiers) line += ` [${esc(u.qualifiers)}]`;
   if (u.age_hours != null) line += ` · ${fmtAge(u.age_hours)}`;
