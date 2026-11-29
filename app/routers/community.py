@@ -116,10 +116,15 @@ async def fishbrain_import(
         if (i + 1) % IMPORT_COMMIT_CHUNK == 0:
             conn.commit()
     conn.commit()
+    # Gate review R1-MED: rows whose species column was unrecognized import
+    # as species-less — surface the count so the user sees it instead of
+    # discovering empty species in the feed later.
+    species_missing = sum(1 for r in rows if not r.get("species"))
     return {
         "batch_id": batch_id,
         "imported": len(rows),
         "skipped": skipped,
+        "species_missing": species_missing,
         "rows": [{**r, "water": comm.match_water(r.get("location") or "")} for r in rows],
     }
 

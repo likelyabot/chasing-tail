@@ -112,6 +112,11 @@ FIELD_VARIANTS = {
     "species": (
         "species", "fish", "speciesname", "fishspecies", "speciesname",
         "fishspeciesname", "speciestype",
+        # Gate review R1-MED: FishBrain exports commonly carry the caught
+        # species under 'caught' or 'commonname' — without these the rows
+        # imported as species-less. ('name' deliberately NOT added: too
+        # broad, would match angler/person-name columns.)
+        "caught", "commonname",
     ),
     "date": (
         "date", "time", "created", "createdat", "createdon", "catchdate",

@@ -46,8 +46,8 @@ class TripIn(BaseModel):
     user_id: int
     water_id: int
     date: str = Field(description="ISO date YYYY-MM-DD")
-    target_species: str | None = None
-    notes: str | None = None
+    target_species: str | None = Field(default=None, max_length=100)
+    notes: str | None = Field(default=None, max_length=2000)
     status: Literal["planned", "completed", "cancelled"] = "planned"
 
     @field_validator("date")
@@ -60,8 +60,8 @@ class TripUpdate(BaseModel):
     user_id: int | None = None
     water_id: int | None = None
     date: str | None = None
-    target_species: str | None = None
-    notes: str | None = None
+    target_species: str | None = Field(default=None, max_length=100)
+    notes: str | None = Field(default=None, max_length=2000)
     status: Literal["planned", "completed", "cancelled"] | None = None
 
     @field_validator("date")
@@ -82,17 +82,17 @@ class CatchIn(BaseModel):
     trip_id: int
     species: str = Field(min_length=1, max_length=100)
     count: int = Field(default=1, ge=1, le=1000)
-    lure_or_method: str | None = None
-    spot: str | None = None
-    notes: str | None = None
+    lure_or_method: str | None = Field(default=None, max_length=200)
+    spot: str | None = Field(default=None, max_length=100)
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class CatchUpdate(BaseModel):
-    species: str | None = None
+    species: str | None = Field(default=None, max_length=100)
     count: int | None = Field(default=None, ge=1, le=1000)
-    lure_or_method: str | None = None
-    spot: str | None = None
-    notes: str | None = None
+    lure_or_method: str | None = Field(default=None, max_length=200)
+    spot: str | None = Field(default=None, max_length=100)
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class CatchOut(CatchIn):
