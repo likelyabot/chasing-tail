@@ -323,6 +323,15 @@ OGC_API_BASE = "https://api.waterdata.usgs.gov/ogcapi/v1"
 # in the continuous collection). Verified 2026-11-23.
 OGC_DATA_COLLECTIONS = ("latest-continuous", "latest-daily")
 
+# Whole-chain deadlines (gate review R1-MED): the OGC (2 collections) and
+# legacy (IV/DV/UV) layers each use UPSTREAM_TIMEOUT_S, so a single gauge
+# could otherwise block the weather bundle for ~100s in the worst case.
+# Capping each layer keeps the worst case at ~40s before the gauge
+# degrades to cache/no_data — the bundle's other sources are unaffected
+# (gauges gather concurrently).
+OGC_DEADLINE_S = 25.0
+LEGACY_DEADLINE_S = 15.0
+
 # Preferred USGS parameter codes per gauge role.
 #   00060 discharge (cfs) · 00065 gage height (ft)
 ROLE_PARAM_PREF = {
@@ -347,7 +356,8 @@ UNIT_LABELS = {
 PARAM_NAMES = {
     "00060": "Discharge",
     "00065": "Gage height",
-    "00010": "Temperature",
+    "00010": "Gage height",
+    "00015": "Water temperature",
     "00054": "Storage",
     "00095": "Conductivity",
     "00300": "Total suspended solids",
@@ -478,8 +488,17 @@ async def _ogc_station_value(client: httpx.AsyncClient, site: str, role: str) ->
                 chosen = matching[0]
                 break
         if chosen is None:
-            cands.sort(key=lambda c: c["time"] or "", reverse=True)
-            chosen = cands[0]
+            # Fallback WITHIN the role's preferred parameter family — never
+            # an unrelated series (gate review R1-MED: a 14-month-old
+            # storage-volume row was surfaced as "reservoir stage" because
+            # the fallback took the newest candidate of ANY parameter).
+            fam = [c for c in cands if c["param"] in pref]
+            if not fam:
+                last_err = (f"station {site}: OGC {collection} has data but no "
+                            f"{'/'.join(pref)} series for role '{role}'")
+                continue
+            fam.sort(key=lambda c: c["time"] or "", reverse=True)
+            chosen = fam[0]
         return _finish_gauge_value(site, role, chosen, f"ogc:{collection}"), None
     return None, last_err
 
@@ -654,15 +673,25 @@ async def _gauge_payload(water: dict, spec: dict, client: httpx.AsyncClient) -> 
     }
     cache_key = f"usgs_gauge_{site}_{role}"
 
-    # 1) OGC API (verified-working endpoint)
-    val, err = await _ogc_station_value(client, site, role)
+    # 1) OGC API (verified-working endpoint) — deadline-capped (R1-MED)
+    try:
+        val, err = await asyncio.wait_for(
+            _ogc_station_value(client, site, role), timeout=OGC_DEADLINE_S)
+    except asyncio.TimeoutError:
+        val, err = None, f"OGC API exceeded {OGC_DEADLINE_S:.0f}s deadline"
     if val:
         out = {**base, **val, "fetched_at": now_iso()}
         _write_cache(cache_key, out)
         return out
 
-    # 2) legacy waterservices layers (often degraded; last resort)
-    legacy_val = await _legacy_usgs_value(client, site, role)
+    # 2) legacy waterservices layers (often degraded; last resort) — capped
+    try:
+        legacy_val = await asyncio.wait_for(
+            _legacy_usgs_value(client, site, role), timeout=LEGACY_DEADLINE_S)
+    except asyncio.TimeoutError:
+        legacy_val = None
+        err = (f"{err}; " if err else "") + \
+            f"legacy layers exceeded {LEGACY_DEADLINE_S:.0f}s deadline"
     if legacy_val:
         out = {**base, **legacy_val, "fetched_at": now_iso()}
         if err:
