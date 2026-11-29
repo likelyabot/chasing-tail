@@ -2265,6 +2265,111 @@ def run_assistant_hermetic():
           pkgs == {"fastapi", "uvicorn", "httpx"}, f"(got {sorted(pkgs)})")
 
 
+def test_gate_review_r1(base, user_id):
+    """FINAL GATE REVIEW R1 — regression checks for the fixed defects.
+
+    One check per finding in /home/ksutton/.hermes/ct-assets/
+    extensive-review-findings.md (R1-H*/R1-MED). All must stay green.
+    """
+    # --- H1: deeply nested JSON import -> typed 400, never 500 ------------
+    deep = "[" * 2000 + "]" * 2000  # exceeds the interpreter recursion limit
+    st, body = req_raw("POST", "/api/community/fishbrain/import", deep,
+                       ctype="application/json")
+    check("R1-H1: deeply nested JSON import -> 400 (not 500)", st == 400,
+          f"(got {st} {str(body)[:120]!r})")
+
+    # --- H2: out-of-64-bit catch_id -> typed 400/404, never 500 -----------
+    st, waters = req("GET", "/api/waters")
+    collins = next(w for w in waters if w["slug"] == "collins-lake")
+    st, trip = req("POST", "/api/trips", {
+        "user_id": user_id, "water_id": collins["id"], "date": "2026-09-15",
+        "notes": "R1-H2 throwaway trip", "status": "completed"})
+    tid = trip["id"]
+    st, raw, _ = req_multipart(
+        f"/api/trips/{tid}/photos",
+        [("file", "x.png", make_png(), "image/png")],
+        fields={"catch_id": str(10 ** 30)})
+    check("R1-H2: catch_id=10**30 -> 400/404 (not 500)", st in (400, 404),
+          f"(got {st} {raw[:120]!r})")
+
+    # --- H3: USGS units sane on the live Sacramento reading ---------------
+    st, cond = req("GET", "/api/conditions/sacramento-river-westport")
+    u = as_dict(cond).get("usgs") or {}
+    if u.get("status") in ("live", "stale"):
+        fc, sf = u.get("flow_cfs"), u.get("stage_ft")
+        check("R1-H3: flow_cfs is real discharge magnitude (100..200000 cfs)",
+              fc is None or 100 <= fc <= 200000, f"(got {fc!r})")
+        check("R1-H3: stage_ft is gage-height magnitude (1..1000 ft)",
+              sf is None or 1 <= sf <= 1000, f"(got {sf!r})")
+
+    # --- H5: sw.js shell cache restricted to the SPA root -----------------
+    st, sw, _ = req_bin("/static/sw.js")
+    check("R1-H5: sw.js gates shell caching on pathname '/'",
+          st == 200 and b'pathname === "/"' in sw, f"(got {st})")
+
+    # --- H6: escAttr exists and is used in attribute positions ------------
+    st, appjs, _ = req_bin("/static/app.js")
+    js = appjs.decode(errors="replace")
+    check("R1-H6: escAttr() defined in served app.js",
+          st == 200 and "function escAttr(" in js, f"(got {st})")
+    check("R1-H6: gear rows interpolate value= via escAttr",
+          'value="${escAttr(r.name)}"' in js and 'value="${esc(r.name)}"' not in js)
+
+    # --- MED regressions (served-asset contract checks) --------------------
+    check("R1-MED(A1): weather water select reloads on change",
+          '#wf-water").addEventListener("change"' in js)
+    check("R1-MED(A2): chat has AbortController + Retry",
+          "AbortController" in js and "chat-retry" in js)
+    check("R1-MED(B2): zoom formulas use cos(lat) in the numerator",
+          "(156543.03 * Math.cos(cy)) / mppMin" in js
+          and "(156543.03 * 0.5 * minPx * Math.cos(phi)) / dM" in js)
+    check("R1-MED(B3): tabs set aria-current", 'setAttribute("aria-current"' in js)
+    check("R1-MED(B4): trapFocus defined and wired",
+          "function trapFocus(" in js and "const releaseTrap = trapFocus(dlg);" in js)
+    check("R1-MED(B5): keyboard spot placement (Enter at view center)",
+          "dropSpotAt" in js and "tabIndex = on ? 0 : -1" in js)
+    ow = js[js.index("function openMapForWater"):][:600]
+    check("R1-MED(B1): openMapForWater populates the lazy select first",
+          "fillSelect(\"#mp-water\"" in ow)
+
+    st, html, _ = req_bin("/")
+    page = html.decode(errors="replace")
+    check("R1-MED(A3): chat input has an aria-label",
+          'aria-label="Ask the assistant' in page)
+    check("R1-LOW: apple-mobile-web-app-capable meta present",
+          'name="apple-mobile-web-app-capable"' in page)
+    check("R1-LOW: net-banner announces via role=status",
+          'id="net-banner" class="net-banner" role="status"' in page)
+
+    # --- MED-C1: trip string fields are bounded ----------------------------
+    st, body = req("POST", "/api/trips", {
+        "user_id": user_id, "water_id": collins["id"], "date": "2026-12-01",
+        "notes": "x" * 3000})
+    check("R1-MED(C1): trip notes > 2000 chars -> 422", st == 422,
+          f"(got {st} {str(body)[:120]!r})")
+
+    # --- MED-D1: FishBrain species variants + species_missing --------------
+    st, body = req_raw("POST", "/api/community/fishbrain/import",
+                       "species,date\nTrout,2026-01-01\n")
+    b = as_dict(body)
+    check("R1-MED(D1): import response carries species_missing",
+          st == 200 and b.get("species_missing") == 0, f"(got {st} {str(body)[:160]!r})")
+    st, body = req_raw("POST", "/api/community/fishbrain/import",
+                       "caught,date\nBass,2026-01-02\n")
+    b = as_dict(body)
+    rows = b.get("rows") if isinstance(b.get("rows"), list) else []
+    check("R1-MED(D1): 'caught' column recognized as species",
+          st == 200 and rows and rows[0].get("species") == "Bass",
+          f"(got {st} {str(body)[:160]!r})")
+
+    # --- MED-E1: stage-role gauges never surface storage volumes -----------
+    st, wx = req("GET", "/api/weather/new-bullards-bar")
+    gauges = (as_dict(wx).get("usgs") or {}).get("gauges") or []
+    bad = [g for g in gauges if g.get("role") == "stage" and g.get("unit") == "acre-ft"]
+    check("R1-MED(E1): no stage-role gauge reports acre-ft units",
+          st == 200 and not bad, f"(bad={bad!r:.160})")
+
+
 def main():
     print(f"Chasing Tail(s) smoke test -> {BASE}")
 
@@ -2958,6 +3063,9 @@ def main():
 
     # 21. grounded assistant (task t_38d49bbc): endpoint + fail-soft + grounding.
     test_assistant(BASE)
+
+    # 22. FINAL GATE REVIEW R1: regression checks for the fixed defects.
+    test_gate_review_r1(BASE, user_id)
 
     # 10. cleanup: delete catch + trip
     st, _ = req("DELETE", f"/api/catches/{catch_id}")
