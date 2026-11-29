@@ -91,6 +91,11 @@ async def upload_photo(trip_id: int, request: Request,
             catch_id = int(fields["catch_id"])
         except ValueError:
             raise HTTPException(400, "catch_id must be an integer")
+        # Python ints are unbounded; SQLite INTEGER is 64-bit. An out-of-range
+        # value would raise OverflowError at bind time -> 500 (gate review
+        # R1-H2). Reject it with a typed 400 instead.
+        if not -(2**63) <= catch_id <= 2**63 - 1:
+            raise HTTPException(400, "catch_id out of range")
         if not conn.execute(
             "SELECT 1 FROM catches WHERE id = ? AND trip_id = ?", (catch_id, trip_id)
         ).fetchone():
