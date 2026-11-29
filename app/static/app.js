@@ -507,11 +507,11 @@ async function loadTrips() {
       </div>
       <details class="plan">
         <summary>Plan — in season + regs</summary>
-        <div class="plan-body" data-planbody="${t.id}" data-water="${esc(t.water_slug || "")}" data-date="${esc(t.date || "")}"></div>
+        <div class="plan-body" data-planbody="${t.id}" data-water="${escAttr(t.water_slug || "")}" data-date="${escAttr(t.date || "")}"></div>
       </details>
       <details class="plan briefing">
         <summary>Briefing — targets + conditions + gear</summary>
-        <div class="briefing-body" data-briefing="${t.id}" data-water="${esc(t.water_slug || "")}" data-date="${esc(t.date || "")}"></div>
+        <div class="briefing-body" data-briefing="${t.id}" data-water="${escAttr(t.water_slug || "")}" data-date="${escAttr(t.date || "")}"></div>
       </details>
       <div class="row" style="margin-top:10px">
         <button class="ghost" data-togglecatch="${t.id}">+ catch</button>
@@ -2336,7 +2336,8 @@ $("#fb-import-btn").addEventListener("click", async () => {
       throw new Error(detail);
     }
     ta.value = "";
-    sum.textContent = `Imported ${body.imported}, skipped ${body.skipped} (batch ${body.batch_id})`;
+    const sm = body.species_missing ? `, ${body.species_missing} without species` : "";
+    sum.textContent = `Imported ${body.imported}, skipped ${body.skipped}${sm} (batch ${body.batch_id})`;
     invalidateApiFamily("/api/community"); // raw fetch above bypasses api()'s hook
     $("#fb-import-details").dataset.loaded = "1";
     await loadFbImports();
