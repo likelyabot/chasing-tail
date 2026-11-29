@@ -44,6 +44,22 @@ BUSY_TIMEOUT_MS = 15_000
 UPSTREAM_TIMEOUT_S = float(os.environ.get("UPSTREAM_TIMEOUT_S", "20"))
 USER_AGENT = "chasing-tail/0.1 (LAN trip planner; contact: likelyabot@users.noreply.github.com)"
 
+# Grounded assistant (Phase 1 MVP, task t_38d49bbc). Env-only config —
+# never in the repo, never hardcoded. LLM_BASE_URL points at an
+# OpenAI-compatible /v1 endpoint (the fleet's self-hosted LiteLLM proxy);
+# unset = feature DISABLED — the app runs fine without it, the Chat tab
+# shows an honest "not configured" state, and the deterministic briefing
+# is unaffected. LLM_API_KEY is optional (send it only if the endpoint
+# authenticates); LLM_MODEL is the model name the endpoint serves;
+# LLM_TIMEOUT bounds ONE chat-completions call in seconds.
+LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "").strip().rstrip("/")
+LLM_API_KEY = os.environ.get("LLM_API_KEY", "").strip()
+LLM_MODEL = os.environ.get("LLM_MODEL", "").strip()
+try:
+    LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "30"))
+except ValueError:
+    LLM_TIMEOUT = 30.0
+
 # Reddit poller (OFFICIAL API, optional feature). Disabled unless BOTH
 # credentials are set — the API then reports reddit.enabled=false and the UI
 # shows a configure notice. Secrets only ever arrive via env vars (Portainer);

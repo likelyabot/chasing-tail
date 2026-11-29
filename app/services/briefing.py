@@ -318,8 +318,8 @@ def assemble_briefing(trip: dict, water: dict, plan: dict | None,
     }
 
 
-async def build_briefing(conn: sqlite3.Connection, trip_row: sqlite3.Row,
-                         water_row: sqlite3.Row) -> dict:
+async def build_briefing(conn: sqlite3.Connection, trip_row: sqlite3.Row | dict,
+                         water_row: sqlite3.Row | dict) -> dict:
     """Fetch upstreams (cached, non-raising) and compose the briefing.
 
     Raises only on programmer error — the router guards the whole call so

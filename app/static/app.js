@@ -29,6 +29,7 @@ $$(".tabs button").forEach((btn) =>
     if (btn.dataset.tab === "map") loadMapView();
     if (btn.dataset.tab === "weather") loadWeather();
     if (btn.dataset.tab === "gear") loadGear();
+    if (btn.dataset.tab === "chat") loadChat();
   })
 );
 
@@ -2272,6 +2273,78 @@ $("#fb-batches").addEventListener("click", async (e) => {
   } catch (err) {
     $("#fb-summary").textContent = "Batch removal failed: " + err.message;
   }
+});
+
+// ---------- chat (grounded assistant, Phase 1 MVP, task t_38d49bbc) ----------
+// A conversational layer over the app's OWN verified data: POST
+// /api/assistant/query grounds the answer in the trip briefing + that
+// water's regs, and fails soft (status "disabled"/"unavailable" with an
+// offline message) when the LLM is unconfigured/unreachable — never a 500,
+// never a fabrication. The deterministic GO/CAUTION verdict in the briefing
+// stays the source of truth; this pane is advisory commentary only.
+let chatBusy = false;
+
+function chatLocalToday() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function loadChat() {
+  const sel = $("#chat-water");
+  if (sel && sel.options.length === 0) {
+    fillSelect("#chat-water", WATERS.map((w) => [w.slug, w.name]));
+  }
+  const dt = $("#chat-date");
+  if (dt && !dt.value) dt.value = chatLocalToday();
+}
+
+function chatMsg(cls, html) {
+  const log = $("#chat-log");
+  const div = document.createElement("div");
+  div.className = "chat-msg " + cls;
+  div.innerHTML = html;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+  return div;
+}
+
+async function sendChat() {
+  if (chatBusy) return;
+  const input = $("#chat-input");
+  const question = input.value.trim();
+  if (!question) return;
+  const waterSlug = $("#chat-water").value;
+  const dateStr = $("#chat-date").value || chatLocalToday();
+  input.value = "";
+  chatMsg("user", esc(question));
+  const thinking = chatMsg("bot thinking", "Thinking… (a few seconds)");
+  chatBusy = true;
+  $("#chat-send").disabled = true;
+  try {
+    const r = await api("/api/assistant/query", {
+      method: "POST",
+      body: JSON.stringify({ water_slug: waterSlug, date: dateStr, question }),
+    });
+    thinking.remove();
+    // Honest states: a non-"answered" status is dimmed + badged so an
+    // offline/misconfigured notice is never mistaken for a real answer.
+    const badge = r.status === "answered" ? "" :
+      `<div class="chat-status">${esc(r.status)}</div>`;
+    chatMsg("bot" + (r.status === "answered" ? "" : " muted"), badge + esc(r.answer));
+  } catch (e) {
+    thinking.remove();
+    chatMsg("bot error", "⚠️ " + esc(e.message));
+  } finally {
+    chatBusy = false;
+    $("#chat-send").disabled = false;
+    input.focus();
+  }
+}
+
+$("#chat-send").addEventListener("click", sendChat);
+$("#chat-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); sendChat(); }
 });
 
 boot().catch((e) => {

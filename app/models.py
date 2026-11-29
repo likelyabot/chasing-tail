@@ -2,7 +2,7 @@
 from datetime import date as _date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 
 def _check_iso_date(v: str | None) -> str | None:
@@ -108,6 +108,41 @@ class ChatOut(BaseModel):
     enabled: bool
     reply: str
     upstream: dict | None = None
+
+
+# ---------- grounded assistant (Phase 1 MVP, task t_38d49bbc) ----------
+# One question + the trip context (water_slug XOR trip_id; date optional).
+# The response is advisory text grounded in the app's own data — the
+# deterministic verdict/limits in the UI remain the source of truth.
+class AssistantQueryIn(BaseModel):
+    water_slug: str | None = Field(default=None, max_length=100)
+    trip_id: int | None = None
+    date: str | None = Field(
+        default=None,
+        description="ISO date YYYY-MM-DD (defaults to the trip's date, or today)",
+    )
+    question: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("date")
+    @classmethod
+    def _valid_date(cls, v: str | None) -> str | None:
+        return _check_iso_date(v)
+
+    @model_validator(mode="after")
+    def _need_context(self) -> "AssistantQueryIn":
+        if self.trip_id is None and not (self.water_slug or "").strip():
+            raise ValueError("provide water_slug or trip_id")
+        return self
+
+
+class AssistantQueryOut(BaseModel):
+    # answered    — the LLM replied (grounded in the app's own data)
+    # disabled    — LLM_BASE_URL unset: feature off, offline message served
+    # unavailable — configured but the LLM didn't answer (offline/misconfig)
+    status: Literal["answered", "disabled", "unavailable"]
+    answer: str
+    water_slug: str | None = None
+    date: str | None = None
 
 
 # ---------- gear (PUT /api/gear) ----------

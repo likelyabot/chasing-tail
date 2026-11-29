@@ -151,6 +151,16 @@ Verifies the acceptance criteria:
         offline limitation documented in the UI chip
       - lunar: demoted to a collapsible "extra" in Plan + Weather
         (display-only, folded; still shown)
+  21. grounded assistant (Phase 1 MVP, task t_38d49bbc):
+      - POST /api/assistant/query present; FAIL-SOFT when the LLM env is
+        unset (200 + status "disabled" + offline message pointing at the
+        deterministic briefing — never a 500, never a hang); trip_id
+        context inherits the trip's water/date; 422/404 validation
+      - hermetic: grounded prompt assembly (verdict line + regs as-of date
+        in the user prompt; anti-hallucination, verdict-protection,
+        heuristic-label, staleness rules in the system prompt);
+        unconfigured -> "disabled"; unreachable LLM -> "unavailable";
+        requirements.txt still exactly fastapi/uvicorn/httpx (zero new deps)
 Exit code 0 = all pass.
 """
 import base64
@@ -1552,12 +1562,21 @@ def test_trim_tier1_quickwins(BASE):
     check("trim: trip card renders human dates (fmtDate, not raw ISO)",
           "function fmtDate(" in js_src and "${esc(fmtDate(t.date))}" in js_src)
 
-    # --- cut 4: Chat tab hidden ---------------------------------------------
-    check("trim: nav has no Chat tab", 'data-tab="chat"' not in html_src)
-    check("trim: no Chat section in the page", 'id="tab-chat"' not in html_src)
-    check("trim: chat JS/CSS gone from the SPA",
-          "loadChatBadge" not in js_src and '#chat-form' not in js_src
-          and ".chat-log" not in css_src)
+    # --- cut 4: Chat tab — restored as a FUNCTIONAL grounded assistant --------
+    # (task t_38d49bbc): the trim removed the DEAD placeholder pane; the
+    # Phase 1 MVP puts the tab BACK, wired to POST /api/assistant/query
+    # (grounded in the app's own data, fail-soft). The old dead-pane
+    # markers stay gone.
+    check("chat: nav carries the Chat tab (restored, functional)",
+          'data-tab="chat"' in html_src)
+    check("chat: Chat section present with water/date scoping + message pane",
+          'id="tab-chat"' in html_src and 'id="chat-water"' in html_src
+          and 'id="chat-date"' in html_src and 'id="chat-log"' in html_src
+          and 'id="chat-input"' in html_src)
+    check("chat: JS posts to /api/assistant/query (grounded assistant)",
+          '/api/assistant/query' in js_src and 'function sendChat(' in js_src)
+    check("chat: old dead-placeholder markers stay gone",
+          "loadChatBadge" not in js_src and '#chat-form' not in js_src)
 
     # --- tier-1: map framing -------------------------------------------------
     check("map: min-zoom floor + per-water framing helpers present",
@@ -1650,8 +1669,8 @@ def test_frontend_polish(BASE):
     # --- mobile: bottom tab bar + 44px touch targets --------------------------
     m_mob = re.search(r'<nav id="tabs-mobile"[^>]*>(.*?)</nav>', html_src, re.S)
     mob_btns = re.findall(r'data-tab="(\w+)"', m_mob.group(1)) if m_mob else []
-    check("mobile: bottom tab bar carries all 5 tabs",
-          m_mob is not None and mob_btns == ["trips", "plan", "map", "weather", "gear"],
+    check("mobile: bottom tab bar carries all 6 tabs",
+          m_mob is not None and mob_btns == ["trips", "plan", "map", "weather", "gear", "chat"],
           f"(buttons={mob_btns})")
     check("mobile: header nav + bottom bar share .tabs (one handler, synced)",
           '<nav id="tabs" class="tabs"' in html_src and '$$(".tabs button")' in js_src)
@@ -1728,8 +1747,8 @@ def test_frontend_polish(BASE):
           'class="plan-label"' in js_src and 'class="plan-tip"' in js_src)
 
     # --- SW: shell version bumped so stale clients revalidate -----------------
-    check("sw: CT_VERSION bumped to 9 for the shell change (was 8; t_09ec0d2d)",
-          'const CT_VERSION = "9";' in sw_src)
+    check("sw: CT_VERSION bumped to 10 for the shell change (was 9; t_38d49bbc chat tab)",
+          'const CT_VERSION = "10";' in sw_src)
 
 
 # ===========================================================================
@@ -2075,6 +2094,162 @@ def test_hardening(base, user_id):
 
     # --- hermetic (in-process, temp DB): locks, orphans, reconciliation ---------
     run_hardening_hermetic()
+
+    # --- hermetic (in-process): grounded assistant prompt + fail-soft -----------
+    run_assistant_hermetic()
+
+
+def test_assistant(BASE):
+    """Grounded assistant (Phase 1 MVP, task t_38d49bbc).
+
+    The smoke instance runs WITHOUT the LLM env (LLM_BASE_URL unset), so
+    the HTTP path here exercises the GRACEFUL OFFLINE CONTRACT: 200 +
+    status "disabled" + an offline message pointing at the deterministic
+    briefing — never a 500, never a hang. The in-process fail-soft paths
+    (unreachable endpoint) and the prompt-grounding contract are pinned
+    hermetically in run_assistant_hermetic()."""
+    # Endpoint present + fail-soft (LLM env unset in the smoke instance)
+    st, b = req("POST", "/api/assistant/query", {
+        "water_slug": "collins-lake", "date": "2026-12-15",
+        "question": "What's the daily bag limit for rainbow trout?"})
+    check("assistant: POST /api/assistant/query -> 200 (fail-soft, no 500)",
+          st == 200, f"(got {st}: {b!r:.200})")
+    if st == 200 and isinstance(b, dict):
+        status = b.get("status")
+        ans = b.get("answer")
+        check("assistant: status is a known state",
+              status in ("answered", "disabled", "unavailable"), f"(got {status!r})")
+        check("assistant: answer is non-empty text",
+              isinstance(ans, str) and ans.strip(), f"(got {ans!r:.120})")
+        check("assistant: echoes resolved water_slug",
+              b.get("water_slug") == "collins-lake", f"(got {b.get('water_slug')!r})")
+        check("assistant: echoes the date", b.get("date") == "2026-12-15",
+              f"(got {b.get('date')!r})")
+        if status == "disabled":
+            check("assistant: disabled message points at the deterministic briefing",
+                  "briefing" in ans.lower(), f"(got {ans!r:.200})")
+        if status == "answered":
+            # Suite run with the LLM env set: grounded prose, sane length.
+            check("assistant: answered text is sane length",
+                  20 <= len(ans) <= 4000, f"(len {len(ans)})")
+    # trip_id context: inherit water + date from the stored trip
+    _, waters = req("GET", "/api/waters")
+    wid = next((w["id"] for w in (waters or []) if w["slug"] == "collins-lake"), None)
+    _, uout = req("POST", "/api/users",
+                  {"name": "Asst " + uuid.uuid4().hex[:6]})
+    uid = as_dict(uout)["id"]
+    _, tout = req("POST", "/api/trips",
+                  {"user_id": uid, "water_id": wid, "date": "2026-12-15"})
+    tid = as_dict(tout)["id"]
+    st2, b2 = req("POST", "/api/assistant/query", {"trip_id": tid, "question": "Is it a GO?"})
+    check("assistant: trip_id context -> 200", st2 == 200, f"(got {st2}: {b2!r:.200})")
+    if st2 == 200 and isinstance(b2, dict):
+        check("assistant: trip context resolves the trip's water",
+              b2.get("water_slug") == "collins-lake", f"(got {b2.get('water_slug')!r})")
+        check("assistant: trip context inherits the trip's date",
+              b2.get("date") == "2026-12-15", f"(got {b2.get('date')!r})")
+    req("DELETE", f"/api/trips/{tid}")
+    req("DELETE", f"/api/users/{uid}")
+    # validation
+    st3, _ = req("POST", "/api/assistant/query", {"question": "hi"})
+    check("assistant: neither water_slug nor trip_id -> 422", st3 == 422, f"(got {st3})")
+    st4, _ = req("POST", "/api/assistant/query",
+                 {"water_slug": "no-such-water", "question": "hi"})
+    check("assistant: unknown water_slug -> 404", st4 == 404, f"(got {st4})")
+    st5, _ = req("POST", "/api/assistant/query",
+                 {"water_slug": "collins-lake", "date": "2026-13-45", "question": "hi"})
+    check("assistant: impossible date -> 422", st5 == 422, f"(got {st5})")
+    st6, _ = req("POST", "/api/assistant/query",
+                 {"water_slug": "collins-lake", "question": ""})
+    check("assistant: empty question -> 422", st6 == 422, f"(got {st6})")
+
+
+def run_assistant_hermetic():
+    """Grounded assistant (Phase 1 MVP): prompt-grounding contract +
+    fail-soft, in-process (no server; the only 'network' is a refused
+    connection to 127.0.0.1:9 — instant, deterministic)."""
+    import asyncio
+    from app import config as cfg
+    from app.services import assistant
+
+    FIXTURE_BRIEFING = {
+        "water": {"slug": "collins-lake", "name": "Collins Lake", "kind": "lake"},
+        "plan": {
+            "species": [{"name": "Rainbow Trout", "score": 3}],
+            "regs": {"species": [{"name": "Rainbow Trout", "daily_bag": 5,
+                                  "season": "year-round"}],
+                     "special_regs": [],
+                     "booklet": "CDFW 2026 Freshwater Sport Fishing Regulations booklet"},
+            "regs_meta": {"regs_as_of": "2026-07-10", "regs_stale": False,
+                          "regs_warning": None},
+            "kayak": {"allowed": True, "level": "ok", "reason": "calm lake"},
+            "reminders": [],
+        },
+        "conditions": {"date": "2026-12-15",
+                       "weather": {"source": "open_meteo", "horizon": "forecast"}},
+        "gear": {"base": [], "conditional": []},
+        "verdict": {"level": "GO", "line": "GO — good conditions", "signals": {}},
+    }
+
+    # --- prompt assembly: grounded + guardrailed (pure function) -------------
+    msgs = assistant.assemble_messages(
+        "What's the trout limit?",
+        water_name="Collins Lake", water_slug="collins-lake",
+        date_str="2026-12-15", target_species=None,
+        briefing=FIXTURE_BRIEFING)
+    check("assistant: prompt is a system+user pair",
+          len(msgs) == 2 and msgs[0]["role"] == "system" and msgs[1]["role"] == "user",
+          f"(roles {[m['role'] for m in msgs]})")
+    sysp, userp = msgs[0]["content"], msgs[1]["content"]
+    check("assistant: system prompt forces the anti-hallucination line",
+          "I don't have that in my data" in sysp)
+    check("assistant: system prompt protects the deterministic verdict",
+          "verdict" in sysp.lower() and "never" in sysp.lower())
+    check("assistant: system prompt labels heuristics", "heuristic" in sysp.lower())
+    check("assistant: system prompt propagates staleness", "staleness" in sysp.lower())
+    check("assistant: user prompt carries the question", "What's the trout limit?" in userp)
+    check("assistant: user prompt carries the verdict line", "GO — good conditions" in userp)
+    check("assistant: user prompt carries the regs as-of date", "2026-07-10" in userp)
+    check("assistant: user prompt carries the regs value", "Rainbow Trout" in userp)
+
+    # --- fail-soft: unconfigured -> disabled (no crash, no network) ----------
+    old = (cfg.LLM_BASE_URL, cfg.LLM_MODEL, cfg.LLM_TIMEOUT)
+    try:
+        cfg.LLM_BASE_URL = ""
+        cfg.LLM_MODEL = ""
+        r = asyncio.run(assistant.answer(
+            water_row={"slug": "collins-lake", "name": "Collins Lake"},
+            date_str="2026-12-15", question="hi",
+            briefing_override=FIXTURE_BRIEFING))
+        check("assistant: unconfigured -> status 'disabled', no crash",
+              r["status"] == "disabled", f"(got {r!r})")
+        check("assistant: disabled answer points at the deterministic briefing",
+              "briefing" in r["answer"].lower(), f"(got {r['answer']!r})")
+
+        # --- fail-soft: unreachable endpoint -> unavailable ------------------
+        cfg.LLM_BASE_URL = "http://127.0.0.1:9"  # discard port: instant refuse
+        cfg.LLM_MODEL = "probe"
+        cfg.LLM_TIMEOUT = 5
+        r2 = asyncio.run(assistant.answer(
+            water_row={"slug": "collins-lake", "name": "Collins Lake"},
+            date_str="2026-12-15", question="hi",
+            briefing_override=FIXTURE_BRIEFING))
+        check("assistant: unreachable LLM -> status 'unavailable', no crash",
+              r2["status"] == "unavailable", f"(got {r2!r})")
+        check("assistant: unavailable answer is honest, not silent",
+              isinstance(r2["answer"], str) and r2["answer"].strip()
+              and "offline" in r2["answer"].lower(), f"(got {r2['answer']!r})")
+    finally:
+        cfg.LLM_BASE_URL, cfg.LLM_MODEL, cfg.LLM_TIMEOUT = old
+
+    # --- zero new Python deps (hard constraint 1) -----------------------------
+    req_txt = open(os.path.join(_REPO_ROOT, "requirements.txt"),
+                   encoding="utf-8").read()
+    pkgs = {ln.split(">")[0].split("<")[0].split("=")[0].split(";")[0].strip().lower()
+            for ln in req_txt.splitlines()
+            if ln.strip() and not ln.strip().startswith("#")}
+    check("assistant: no new Python deps (requirements.txt set unchanged)",
+          pkgs == {"fastapi", "uvicorn", "httpx"}, f"(got {sorted(pkgs)})")
 
 
 def main():
@@ -2767,6 +2942,9 @@ def main():
 
     # 20. hardening (task t_fc2254e4): concurrency, security, robustness, SW.
     test_hardening(BASE, user_id)
+
+    # 21. grounded assistant (task t_38d49bbc): endpoint + fail-soft + grounding.
+    test_assistant(BASE)
 
     # 10. cleanup: delete catch + trip
     st, _ = req("DELETE", f"/api/catches/{catch_id}")

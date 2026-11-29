@@ -34,6 +34,7 @@
     <button data-tab="map">Map</button>
     <button data-tab="weather">Weather</button>
     <button data-tab="gear">Gear</button>
+    <button data-tab="chat">Chat</button>
   </nav>
 </header>
 <main>
@@ -128,6 +129,29 @@
     <div id="gear-editor" hidden></div>
   </section>
 
+  <!-- ===================== CHAT (grounded assistant, Phase 1 MVP) ===================== -->
+  <!-- Restored as a REAL grounded assistant (task t_38d49bbc): answers are
+       assembled from the app's OWN verified data (the trip briefing payload
+       + that water's regs) by a self-hosted LLM. Advisory only — the
+       deterministic GO/CAUTION verdict in the briefing stays the source of
+       truth. Honest states: "not configured" / "unavailable (offline)" —
+       the endpoint never 500s and never fabricates. -->
+  <section id="tab-chat" class="tab hidden">
+    <h2>Ask the assistant</h2>
+    <p class="meta">Grounded in this app's own verified data — the trip briefing + regulations for the chosen water and date. It explains the deterministic GO/CAUTION verdict; it never decides safety itself.</p>
+    <div class="card row">
+      <label>Water <select id="chat-water"></select></label>
+      <label>Date <input type="date" id="chat-date"></label>
+    </div>
+    <div id="chat-log" class="chat-log" aria-live="polite"></div>
+    <div class="card row chat-input-row">
+      <input type="text" id="chat-input" maxlength="2000" autocomplete="off"
+             placeholder="e.g. What's the trout limit here, and is it a GO for that date?">
+      <button id="chat-send">Ask</button>
+    </div>
+    <div id="chat-err" class="err" hidden></div>
+  </section>
+
 </main>
 <!-- Mobile bottom tab bar (task t_30aaeeba): thumb-reachable nav on narrow
      viewports (<=720px) — the header nav is hidden there. Hidden on
@@ -139,6 +163,7 @@
   <button data-tab="map">Map</button>
   <button data-tab="weather">Weather</button>
   <button data-tab="gear">Gear</button>
+  <button data-tab="chat">Chat</button>
 </nav>
 <!-- Leaflet BEFORE app.js: the map tab checks `typeof L === "undefined"` at
      render time, so a failed CDN load simply flips the map to its offline

@@ -102,6 +102,19 @@ button.armed { background: var(--danger); color: #fff; border-color: var(--dange
 }
 .stale { color: var(--warn); font-size: .8rem; }
 .err { color: var(--danger); font-size: .9rem; }
+/* Chat — grounded assistant (Phase 1 MVP, task t_38d49bbc). Message pane:
+   user bubbles right (accent), assistant bubbles left (panel). Honest
+   states ("disabled"/"unavailable") render dimmed with a small uppercase
+   status badge so a non-LLM notice is never mistaken for a real answer. */
+.chat-log { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; max-height: 50vh; overflow-y: auto; }
+.chat-msg { padding: 10px 12px; border-radius: 10px; white-space: pre-wrap; word-break: break-word; }
+.chat-msg.user { align-self: flex-end; background: var(--accent); color: #08130d; max-width: 85%; }
+.chat-msg.bot { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); max-width: 95%; }
+.chat-msg.muted { color: var(--dim); }
+.chat-msg.error { border-color: var(--danger); }
+.chat-msg.thinking { color: var(--dim); font-style: italic; }
+.chat-status { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--warn); margin-bottom: 4px; }
+.chat-input-row input[type="text"] { flex: 1; min-width: 200px; }
 .period { display: flex; gap: 12px; padding: 7px 0; border-top: 1px dashed var(--border); font-size: .92rem; }
 .period .nm { min-width: 90px; color: var(--dim); }
 .period .tx { flex: 1; }
@@ -318,6 +331,7 @@ button.armed { background: var(--danger); color: #fff; border-color: var(--dange
 #tabs-mobile { display: none; }
 
 @media (max-width: 720px) {
+  .chat-log { max-height: 40vh; }
   /* Nav swap: header row hidden, fixed bottom bar shown. */
   #tabs { display: none; }
   #tabs-mobile {

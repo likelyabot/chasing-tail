@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config, db
-from .routers import catches, chat, community, conditions, gear, photos, recommend, regs, spots, trips, users, waters, weather
+from .routers import assistant, catches, chat, community, conditions, gear, photos, recommend, regs, spots, trips, users, waters, weather
 from .services import photo_store, species_icons
 
 logging.basicConfig(level=getattr(logging, config.LOG_LEVEL.upper(), logging.INFO))
@@ -104,6 +104,7 @@ app.include_router(community.router)
 app.include_router(regs.router)
 app.include_router(recommend.router)
 app.include_router(chat.router)
+app.include_router(assistant.router)
 
 
 @app.get("/healthz", include_in_schema=False)
