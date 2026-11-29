@@ -56,6 +56,11 @@ button {
 button:hover { filter: brightness(1.08); }
 button.ghost { background: var(--panel2); color: var(--ink); border: 1px solid var(--border); font-weight: 400; }
 button.danger { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+/* Armed two-step destructive confirm (task t_09ec0d2d): first click arms the
+   button — solid danger fill + gentle pulse makes the pending action
+   unmistakable in sunlight; second click within 3 s performs it. */
+button.armed { background: var(--danger); color: #fff; border-color: var(--danger); animation: armedPulse 0.9s ease-in-out infinite alternate; }
+@keyframes armedPulse { from { filter: brightness(1); } to { filter: brightness(1.3); } }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .meta { color: var(--dim); font-size: .85rem; }
 .sunline { color: var(--accent2); font-size: 1.02rem; font-weight: 600; margin: 4px 0 12px; }
@@ -222,7 +227,7 @@ button.danger { background: transparent; color: var(--danger); border: 1px solid
   padding: 16px 18px; width: min(92vw, 360px);
   display: flex; flex-direction: column; gap: 8px;
 }
-.dlg select { width: 100%; }
+.dlg select, .dlg input, .dlg textarea { width: 100%; box-sizing: border-box; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 /* ---------- lunar "extra" (task t_fc2254e4) ----------
    Demoted lunar phase: a FOLDED <details> block, dimmer than a regular

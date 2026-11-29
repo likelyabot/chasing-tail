@@ -103,6 +103,37 @@ function inlineError(host, msg) {
   setTimeout(() => el.remove(), INLINE_ERR_MS);
 }
 
+// Two-step destructive-action guard (task t_09ec0d2d): native blocking dialogs
+// (alert/prompt/confirm) are banned app-wide — they freeze the UI and are
+// unusable outdoors. Destructive buttons arm on the first click (label
+// swaps to a short challenge, .armed styling) and perform on the second
+// click within ARM_WINDOW_MS; anything else (timeout, re-render) disarms.
+// Returns true on the CONFIRMING click (caller proceeds with the action),
+// false on the arming click (caller returns without acting).
+const ARM_WINDOW_MS = 3000;
+function armConfirm(btn, armedLabel) {
+  if (!btn) return true; // no element to arm — proceed (keeps callers simple)
+  if (btn.dataset.ctArmed) {
+    delete btn.dataset.ctArmed;
+    clearTimeout(Number(btn.dataset.ctArmTimer) || 0);
+    btn.classList.remove("armed");
+    return true;
+  }
+  btn.dataset.ctArmed = "1";
+  if (!btn.dataset.ctOrigLabel) btn.dataset.ctOrigLabel = btn.textContent;
+  btn.textContent = armedLabel;
+  btn.classList.add("armed");
+  btn.dataset.ctArmTimer = String(setTimeout(() => {
+    if (!btn.isConnected) return;
+    delete btn.dataset.ctArmed;
+    btn.textContent = btn.dataset.ctOrigLabel || "";
+    delete btn.dataset.ctOrigLabel;
+    delete btn.dataset.ctArmTimer;
+    btn.classList.remove("armed");
+  }, ARM_WINDOW_MS));
+  return false;
+}
+
 // ---------- PWA: service worker + connectivity banner ----------
 // Registration is non-fatal: on insecure origins (plain-HTTP LAN) browsers
 // refuse service workers, and the app still works fully online without the
@@ -492,29 +523,45 @@ async function renderCatches(tripId) {
     : `<div class="meta" style="margin-top:8px">No catches logged yet.</div>`;
 }
 
-// Water picker for trip editing: a real <select> over the known waters, not
-// a free-text prompt. The old prompt matched by EXACT name, so a mistype
-// ("Collins lk") silently no-opped the water change. The dialog resolves to
-// the chosen water NAME, or null on Cancel/Escape/backdrop-click.
-function pickWaterDialog(currentName) {
+// Full edit-trip dialog (task t_09ec0d2d): ONE modal for every editable
+// field — water (<select> over the known waters, so a choice is always a
+// real water), date, target species, notes, status. Replaces the old
+// sequence of native blocking dialogs (banned by the wave contract: inline
+// errors + modals instead). Cancel / Escape / backdrop-click resolves null
+// and aborts the WHOLE edit; an empty date shows an inline error inside the
+// dialog (no save, no blocking dialog).
+function editTripDialog(trip) {
   return new Promise((resolve) => {
-    const opts = WATERS.map((w) =>
-      `<option value="${esc(w.name)}"${w.name === currentName ? " selected" : ""}>${esc(w.name)}</option>`
+    const waterOpts = WATERS.map((w) =>
+      `<option value="${esc(w.name)}"${String(w.id) === String(trip.water_id) ? " selected" : ""}>${esc(w.name)}</option>`
+    ).join("");
+    const statusOpts = ["planned", "completed", "cancelled"].map((s) =>
+      `<option value="${s}"${s === trip.status ? " selected" : ""}>${s}</option>`
     ).join("");
     const dlg = document.createElement("div");
     dlg.className = "dlg-backdrop";
-    dlg.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="Change water">
-      <h3 style="margin-top:0">Change water</h3>
-      <label class="meta" for="dlg-water">Water</label>
-      <select id="dlg-water">${opts}</select>
-      <div class="dlg-actions">
-        <button class="ghost" data-dlg-cancel>Cancel</button>
-        <button class="btn" data-dlg-ok>Save</button>
-      </div>
+    dlg.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="Edit trip">
+      <h3 style="margin-top:0">Edit trip</h3>
+      <form data-dlg-form>
+        <label class="meta" for="dlg-water">Water</label>
+        <select id="dlg-water">${waterOpts}</select>
+        <label class="meta" for="dlg-date">Date</label>
+        <input id="dlg-date" type="date" value="${esc(trip.date || "")}">
+        <label class="meta" for="dlg-species">Target species</label>
+        <input id="dlg-species" type="text" value="${esc(trip.target_species || "")}" placeholder="(optional)">
+        <label class="meta" for="dlg-notes">Notes</label>
+        <textarea id="dlg-notes" rows="2" placeholder="(optional)">${esc(trip.notes || "")}</textarea>
+        <label class="meta" for="dlg-status">Status</label>
+        <select id="dlg-status">${statusOpts}</select>
+        <div class="err" data-dlg-error role="alert" hidden></div>
+        <div class="dlg-actions">
+          <button type="button" class="ghost" data-dlg-cancel>Cancel</button>
+          <button type="submit" class="btn">Save</button>
+        </div>
+      </form>
     </div>`;
     document.body.appendChild(dlg);
-    const sel = $("#dlg-water");
-    sel.focus();
+    $("#dlg-date").focus();
     let done = false;
     const close = (v) => {
       if (done) return;
@@ -526,8 +573,26 @@ function pickWaterDialog(currentName) {
     const onKey = (e) => { if (e.key === "Escape") close(null); };
     document.addEventListener("keydown", onKey, true);
     dlg.querySelector("[data-dlg-cancel]").addEventListener("click", () => close(null));
-    dlg.querySelector("[data-dlg-ok]").addEventListener("click", () => close(sel.value));
     dlg.addEventListener("click", (e) => { if (e.target === dlg) close(null); });
+    dlg.querySelector("[data-dlg-form]").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const date = $("#dlg-date").value;
+      const errEl = dlg.querySelector("[data-dlg-error]");
+      if (!date) {
+        errEl.textContent = "Pick a date (or Cancel to abort the edit).";
+        errEl.hidden = false;
+        $("#dlg-date").focus();
+        return;
+      }
+      errEl.hidden = true;
+      close({
+        water_name: $("#dlg-water").value,
+        date,
+        species: $("#dlg-species").value.trim(),
+        notes: $("#dlg-notes").value.trim(),
+        status: $("#dlg-status").value,
+      });
+    });
   });
 }
 
@@ -577,12 +642,17 @@ $("#trip-list").addEventListener("click", async (e) => {
       await renderCatches(tripId);
     } catch (err) { inlineError(t.closest(".trip"), "Failed to delete catch: " + err.message); }
   } else if (t.dataset.deltrip) {
-    if (confirm("Delete this trip and all its catches?")) {
-      try {
-        await api(`/api/trips/${t.dataset.deltrip}`, { method: "DELETE" });
-        await loadTrips();
-      } catch (err) { inlineError(t.closest(".trip"), "Failed to delete trip: " + err.message); }
+    if (!armConfirm(t, "really delete?")) {
+      // Arming click: the menu closed above — reopen it so the armed item
+      // stays reachable for the confirming click.
+      const menu = t.closest(".trip-menu");
+      if (menu) menu.hidden = false;
+      return;
     }
+    try {
+      await api(`/api/trips/${t.dataset.deltrip}`, { method: "DELETE" });
+      await loadTrips();
+    } catch (err) { inlineError(t.closest(".trip"), "Failed to delete trip: " + err.message); }
   } else if (t.dataset.photonew) {
     const inp = $(`[data-photoinput="${t.dataset.photonew}"]`);
     if (inp) inp.click();
@@ -591,22 +661,16 @@ $("#trip-list").addEventListener("click", async (e) => {
   } else if (t.dataset.edittrip) {
     try {
       const trip = (await api(`/api/trips/${t.dataset.edittrip}`));
-      const water = WATERS.find((w) => String(w.id) === String(trip.water_id));
-      // Select-based water picker (no more exact-name prompt): a choice is
-      // always a real water, and Cancel aborts the whole edit.
-      const name = await pickWaterDialog(water?.name || "");
-      if (name === null) return;
-      const date = prompt("Date (YYYY-MM-DD):", trip.date);
-      if (date === null) return;
-      const species = prompt("Target species:", trip.target_species || "");
-      const notes = prompt("Notes:", trip.notes || "");
-      const status = prompt("Status (planned/completed/cancelled):", trip.status);
+      // One modal for the whole edit (task t_09ec0d2d): water + date +
+      // species + notes + status; Cancel/Escape aborts, no blocking dialogs.
+      const r = await editTripDialog(trip);
+      if (r === null) return;
       await api(`/api/trips/${trip.id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          water_id: WATERS.find((w) => w.name === name)?.id ?? trip.water_id,
-          date, target_species: species || null, notes: notes || null,
-          status: ["planned", "completed", "cancelled"].includes(status) ? status : trip.status,
+          water_id: WATERS.find((w) => w.name === r.water_name)?.id ?? trip.water_id,
+          date: r.date, target_species: r.species || null, notes: r.notes || null,
+          status: ["planned", "completed", "cancelled"].includes(r.status) ? r.status : trip.status,
         }),
       });
       purgePlanCache(trip.id);  // water/date may have changed — stale plan is useless
@@ -1034,7 +1098,7 @@ function openLightbox(url, photoId, tripId) {
       const img = $("#lightbox-img");
       const id = img.dataset.photoid;
       const tid = img.dataset.tripid;
-      if (!id || !confirm("Delete this photo?")) return;
+      if (!id || !armConfirm($("#lightbox-del"), "really delete?")) return;
       try {
         await api(`/api/photos/${id}`, { method: "DELETE" });
         closeLightbox();
@@ -1072,7 +1136,7 @@ document.addEventListener("keydown", (e) => {
 // limitation instead.
 // ============================================================================
 const LEAFLET_IMG_BASE = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/";
-const MAP = { map: null, water: null, adding: false, markers: [], waterLayer: null, waterBounds: null, hasFootprint: false, tilesOk: 0, watchdog: null };
+const MAP = { map: null, water: null, adding: false, markers: [], waterLayer: null, waterMarker: null, waterBounds: null, hasFootprint: false, tilesOk: 0, watchdog: null };
 
 function mapWater() {
   return WATERS.find((w) => w.slug === $("#mp-water").value) || null;
@@ -1171,9 +1235,15 @@ function ellipsePolygon(center, radiusXM, radiusYM, bearing, style, samples) {
 // Translucent footprint layer, or null when the water carries neither
 // radius_km nor a valid extent (degrade to marker-only, never crash).
 function waterFootprint(w) {
+  // interactive:false on every footprint geometry (task t_09ec0d2d): the
+  // footprint is pure decoration — the DROP MARKER carries the tooltip and
+  // popup. Interactive vectors swallow map clicks, which broke click-to-add
+  // spot over the water itself (the lake center is exactly where a user
+  // aims). Non-interactive lets clicks fall through to the map.
   const style = {
     color: "#2f7fd0", weight: 1.5, opacity: 0.65,
     fillColor: "#2f7fd0", fillOpacity: 0.22,
+    interactive: false,
   };
   const ex = w.extent;
   if (ex && Array.isArray(ex.a) && Array.isArray(ex.b) && ex.a.length === 2 && ex.b.length === 2) {
@@ -1187,6 +1257,7 @@ function waterFootprint(w) {
       return L.polyline(ex.path, {
         color: "#2f7fd0", weight: 16, opacity: 0.5,
         lineJoin: "round", lineCap: "round",
+        interactive: false,
       });
     }
     // Fallback: chord ellipse between the endpoints (average the endpoints
@@ -1224,7 +1295,17 @@ function drawWaterIndicator(w, map) {
   mk.bindPopup(`<b>${esc(w.name)}</b><br><span style="opacity:.7">${w.lat}, ${w.lon}</span>`);
   mk.addTo(group);
   group.addTo(map);
-  return { group, bounds: fp ? fp.getBounds() : L.latLngBounds([[w.lat, w.lon]]), hasFootprint: !!fp };
+  return { group, marker: mk, bounds: fp ? fp.getBounds() : L.latLngBounds([[w.lat, w.lon]]), hasFootprint: !!fp };
+}
+
+// Add-mode marker passthrough (task t_09ec0d2d): the water-drop marker sits
+// at the water's center — exactly where a user aims when dropping a spot.
+// Interactive markers swallow the click (opening the popup instead), so in
+// adding mode the marker's DOM element ignores pointers and the click falls
+// through to the map's click handler. Restored on exit (popup works again).
+function applyAddingModeToMarker() {
+  const el = MAP.waterMarker ? MAP.waterMarker.getElement() : null;
+  if (el) el.style.pointerEvents = MAP.adding ? "none" : "";
 }
 
 // ----------------------------------------------------------------------------
@@ -1294,7 +1375,7 @@ function waterFrameZoom(w, map) {
 function frameOnWater(w, { includeSpots = false, animate = false } = {}) {
   const map = MAP.map;
   if (!map || !w) return;
-  const zoom = waterFrameZoom(w, map);
+  let zoom = waterFrameZoom(w, map);
   let bounds = MAP.waterBounds
     ? MAP.waterBounds.pad(0.2)
     : L.latLngBounds([[w.lat, w.lon]]);
@@ -1375,6 +1456,7 @@ async function renderMapSpots() {
     for (const m of MAP.markers) m.remove();
     MAP.markers = [];
     if (MAP.waterLayer) { MAP.waterLayer.remove(); MAP.waterLayer = null; }
+    MAP.waterMarker = null;
     // Water-body indicator (drop marker + footprint) — always shown, even
     // with zero spots, so the water is never just an invisible point.
     // Guarded: a geometry hiccup degrades to "no indicator" — the spot
@@ -1387,8 +1469,10 @@ async function renderMapSpots() {
       wi = { group: null, bounds: L.latLngBounds([[w.lat, w.lon]]) };
     }
     MAP.waterLayer = wi.group;
+    MAP.waterMarker = wi.marker;
     MAP.waterBounds = wi.bounds;
     MAP.hasFootprint = !!wi.hasFootprint;
+    applyAddingModeToMarker(); // a re-render may replace the marker element
     const bounds = [];
     for (const s of spots) {
       const mk = L.marker([s.lat, s.lon]).addTo(MAP.map).bindPopup(
@@ -1423,16 +1507,68 @@ function setMapAdding(on) {
   btn.textContent = on ? "✓ click the map to drop it…" : "＋ add spot (click map)";
   btn.classList.toggle("active", on);
   if (MAP.map) MAP.map.getContainer().style.cursor = on ? "crosshair" : "";
+  applyAddingModeToMarker();
 }
 
-function onMapClick(e) {
+// Spot name/notes modal (task t_09ec0d2d): replaces the pair of native
+// blocking dialogs in spot add + edit. Name is required — an inline error
+// inside the dialog, no save. Cancel / Escape / backdrop-click resolves
+// null (abort). Resolves {name, notes} on save.
+function spotDialog(title, initialName, initialNotes) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement("div");
+    dlg.className = "dlg-backdrop";
+    dlg.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <h3 style="margin-top:0">${esc(title)}</h3>
+      <form data-dlg-form>
+        <label class="meta" for="dlg-spot-name">Spot name</label>
+        <input id="dlg-spot-name" type="text" maxlength="100" value="${esc(initialName || "")}">
+        <label class="meta" for="dlg-spot-notes">Notes</label>
+        <textarea id="dlg-spot-notes" rows="2" maxlength="2000" placeholder="(optional)">${esc(initialNotes || "")}</textarea>
+        <div class="err" data-dlg-error role="alert" hidden></div>
+        <div class="dlg-actions">
+          <button type="button" class="ghost" data-dlg-cancel>Cancel</button>
+          <button type="submit" class="btn">Save</button>
+        </div>
+      </form>
+    </div>`;
+    document.body.appendChild(dlg);
+    $("#dlg-spot-name").focus();
+    let done = false;
+    const close = (v) => {
+      if (done) return;
+      done = true;
+      document.removeEventListener("keydown", onKey, true);
+      dlg.remove();
+      resolve(v);
+    };
+    const onKey = (e) => { if (e.key === "Escape") close(null); };
+    document.addEventListener("keydown", onKey, true);
+    dlg.querySelector("[data-dlg-cancel]").addEventListener("click", () => close(null));
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) close(null); });
+    dlg.querySelector("[data-dlg-form]").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = $("#dlg-spot-name").value.trim();
+      const errEl = dlg.querySelector("[data-dlg-error]");
+      if (!name) {
+        errEl.textContent = "Give the spot a name (or Cancel to abort).";
+        errEl.hidden = false;
+        $("#dlg-spot-name").focus();
+        return;
+      }
+      errEl.hidden = true;
+      close({ name, notes: $("#dlg-spot-notes").value.trim() });
+    });
+  });
+}
+
+async function onMapClick(e) {
   if (!MAP.adding) return;
   const lat = +e.latlng.lat.toFixed(5);
   const lon = +e.latlng.lng.toFixed(5);
-  const name = prompt("Spot name:", "");
-  if (name === null || !name.trim()) return;
-  const notesRaw = prompt("Notes (optional):", "") || "";
-  addSpotAt(lat, lon, name.trim(), notesRaw.trim() || null);
+  const r = await spotDialog("Add spot", "", "");
+  if (!r) return;
+  addSpotAt(lat, lon, r.name, r.notes || null);
 }
 
 async function addSpotAt(lat, lon, name, notes) {
@@ -1491,18 +1627,17 @@ $("#mp-list").addEventListener("click", async (e) => {
     } catch { return; }
     const s = spots.find((x) => x.id === parseInt(t.dataset.editspot, 10));
     if (!s) return;
-    const name = prompt("Spot name:", s.name);
-    if (name === null || !name.trim()) return;
-    const notes = prompt("Notes:", s.notes || "") || "";
+    const r = await spotDialog("Edit spot", s.name, s.notes || "");
+    if (!r) return;
     try {
       await api(`/api/spots/${s.id}`, {
         method: "PUT",
-        body: JSON.stringify({ name: name.trim(), notes: notes || null }),
+        body: JSON.stringify({ name: r.name, notes: r.notes || null }),
       });
       await renderMapSpots();
     } catch (err) { inlineError(t.closest(".card"), "Failed to update spot: " + err.message); }
   } else if (t.dataset.delspot) {
-    if (!confirm("Delete this spot?")) return;
+    if (!armConfirm(t, "really? ✕")) return;
     try {
       await api(`/api/spots/${t.dataset.delspot}`, { method: "DELETE" });
       await renderMapSpots();
@@ -1970,7 +2105,7 @@ async function cancelGear() {
 }
 
 async function resetGear() {
-  if (!confirm("Reset gear to the repo defaults? Your edits will be lost.")) return;
+  if (!armConfirm($("#gear-reset"), "really reset?")) return;
   try {
     await gearApi("DELETE");
     renderGearView(await api("/api/gear"));
@@ -2129,7 +2264,7 @@ $("#fb-import-btn").addEventListener("click", async () => {
 $("#fb-batches").addEventListener("click", async (e) => {
   const t = e.target.closest("[data-undobat]");
   if (!t) return;
-  if (!confirm("Remove this import batch?")) return;
+  if (!armConfirm(t, "really remove?")) return;
   try {
     await api(`/api/community/fishbrain/import/${encodeURIComponent(t.dataset.undobat)}`, { method: "DELETE" });
     $("#fb-summary").textContent = "Batch removed.";

@@ -661,8 +661,8 @@ STOCKING_DATES = {
 # Sacramento STEELHEAD curve corrected 2026-11-28 (corrections sheet item 8,
 # Med confidence): Central Valley steelhead is a JANUARY–MARCH winter run —
 # the old curve marked Nov/Dec prime. Verified run timing: fish ENTER
-# August–April and SPAWN December–April (CA AG 60-Day Notice, 2026-07-09;
-# CDFW booklet p. 31). Peak-month placement (Jan–Mar) is labeled inference in
+# August–April and SPAWN December–April (CA AG 60-Day Notice, 2020-02-20;
+# CDFW booklet p. 31, rev. 2026-07-10). Peak-month placement (Jan–Mar) is labeled inference in
 # the sheet. NOTE: the task brief suggested Nov/Dec = 0–1, but the verified
 # sheet rates Nov/Dec = 2 (early run, present but not the fishery) — the
 # sheet is the authoritative verified source, so its curve is used.

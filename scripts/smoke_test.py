@@ -126,7 +126,7 @@ Verifies the acceptance criteria:
       - Plan tab output structured into labelled sections in reading
         order: targets -> conditions -> gear -> limits (narrative tips
         under their target; hard data Rod/Lure/Line/Limit separated)
-      - SW CT_VERSION bumped to 6 (shell changed; hardening pass)
+      - SW CT_VERSION bumped to 9 (shell changed: dialogs + map click/framing fixes)
   20. hardening (task t_fc2254e4):
       - concurrency: PRAGMA busy_timeout on every connection; a concurrent
         write held >5 s waits and succeeds (hermetic lock-hold test); a
@@ -141,10 +141,11 @@ Verifies the acceptance criteria:
         cleanly; /api/weather strips underscore-prefixed internals
         (_fetched_ts) from the public bundle
       - robustness: renderCatches try/catch + inline error + retry (mirror
-        renderPhotos); edit-trip water picker is a <select> dialog (no
-        silent no-op on mistyped names); orphaned user degrades to
-        user_name=null (hermetic); startup reconciliation deletes photo
-        files with no DB row (hermetic)
+        renderPhotos); edit-trip is a full-field modal (water <select> +
+        date/species/notes/status) and spot add/edit is a name+notes modal —
+        NO native blocking prompt() anywhere in app.js (wave contract);
+        orphaned user degrades to user_name=null (hermetic); startup
+        reconciliation deletes photo files with no DB row (hermetic)
       - SW: per-family runtime cache cap (32 entries, oldest-by-timestamp
         eviction via X-Ct-Ts stamp); OSM tiles intentionally uncached —
         offline limitation documented in the UI chip
@@ -163,7 +164,7 @@ import urllib.error
 import urllib.request
 import uuid
 import zlib
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
@@ -946,9 +947,18 @@ def test_briefing(base, user_id):
     st, waters = req("GET", "/api/waters")
     by_slug = {w["slug"]: w for w in waters}
     sac, collins = by_slug["sacramento-river-westport"], by_slug["collins-lake"]
-    # +1 day: always inside the 48 h Open-Meteo window (window = [now, now+48h]).
-    future = (date.today() + timedelta(days=1)).isoformat()
-    past = (date.today() - timedelta(days=16)).isoformat()
+    # +1 day in the WATER'S timezone: the Open-Meteo window is fetched with
+    # timezone=America/Los_Angeles (app/services/weather.py), so "tomorrow"
+    # must be computed in that zone — a UTC-hosted container flips the date
+    # 8 h early and would test a trip 2 days out (outside the 48 h window),
+    # which the app correctly labels last_known. (task t_09ec0d2d)
+    try:
+        from zoneinfo import ZoneInfo
+        water_today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    except Exception:
+        water_today = datetime.now(timezone(timedelta(hours=-8))).date()  # PST fallback
+    future = (water_today + timedelta(days=1)).isoformat()
+    past = (water_today - timedelta(days=16)).isoformat()
 
     # --- planned trip, future date, explicit target --------------------------
     st, trip = req("POST", "/api/trips", {
@@ -1718,8 +1728,8 @@ def test_frontend_polish(BASE):
           'class="plan-label"' in js_src and 'class="plan-tip"' in js_src)
 
     # --- SW: shell version bumped so stale clients revalidate -----------------
-    check("sw: CT_VERSION bumped to 6 for the shell change (was 5; t_fc2254e4)",
-          'const CT_VERSION = "6";' in sw_src)
+    check("sw: CT_VERSION bumped to 9 for the shell change (was 8; t_09ec0d2d)",
+          'const CT_VERSION = "9";' in sw_src)
 
 
 # ===========================================================================
@@ -1974,9 +1984,36 @@ def test_hardening(base, user_id):
           "try {" in rc_fn and "catch" in rc_fn
           and "Couldn't load catches" in rc_fn and "data-retrycatches" in rc_fn,
           f"(fn_len={len(rc_fn)})")
-    check("ux: edit-trip water picker is a <select> dialog (free-text prompt gone)",
-          "function pickWaterDialog" in js and '<select id="dlg-water">' in js
-          and 'prompt("Water name:"' not in js)
+    check("ux: edit-trip is a full-field modal (water <select> + date/species/notes/status)",
+          "function editTripDialog" in js and '<select id="dlg-water">' in js
+          and 'id="dlg-date"' in js and 'id="dlg-species"' in js
+          and 'id="dlg-notes"' in js and 'id="dlg-status"' in js
+          and 'function pickWaterDialog' not in js)
+    check("ux: spot add/edit is a name+notes modal (dialog, not free-text prompts)",
+          "function spotDialog" in js and 'id="dlg-spot-name"' in js
+          and 'id="dlg-spot-notes"' in js)
+    check("ux: NO blocking prompt() anywhere in app.js (wave contract: inline errors + modals)",
+          "prompt(" not in js,
+          f"(found {js.count('prompt(')} occurrence(s))")
+    m = re.search(r"function waterFootprint\(w\) \{.*?\n\}", js, re.S)
+    wf_fn = m.group(0) if m else ""
+    check("map: water footprint is non-interactive (clicks fall through for click-to-add spot)",
+          wf_fn.count("interactive: false") >= 2,
+          f"(found {wf_fn.count('interactive: false')} in waterFootprint)")
+    check("map: water-drop marker passes clicks through in add-mode (applyAddingModeToMarker wired)",
+          "function applyAddingModeToMarker" in js
+          and js.count("applyAddingModeToMarker()") >= 2
+          and "MAP.waterMarker" in js)
+    m = re.search(r"function frameOnWater\(.*?\n\}", js, re.S)
+    fo_fn = m.group(0) if m else ""
+    check("map: frameOnWater zoom is mutable (includeSpots reassigns it — const would throw and stall the spot list)",
+          "let zoom" in fo_fn and "const zoom" not in fo_fn)
+    # --- no native blocking dialogs ANYWHERE (wave contract) --------------------
+    native_dialog_calls = len(re.findall(r"\b(?:alert|confirm|prompt)\s*\(", js))
+    check("ui: zero native blocking dialogs (alert/confirm/prompt) in app.js",
+          native_dialog_calls == 0, f"(found {native_dialog_calls} call(s))")
+    check("ui: two-step armConfirm backs every destructive action",
+          "function armConfirm" in js and js.count("armConfirm(") >= 6)
 
     # --- backend robustness ----------------------------------------------------
     check("robustness: trips user join is guarded (null, not crash) — source",
