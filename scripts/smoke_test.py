@@ -1639,6 +1639,19 @@ def test_frontend_polish(BASE):
     html_src = html_src or ""
     sw_src = sw_src or ""
 
+    # --- trip-card "…" overflow menu: the hidden attr must actually hide ----
+    # Regression (t_b248c0c3): .trip-menu { display: flex } is author CSS,
+    # which beats the UA stylesheet's [hidden] { display: none } (origin
+    # outranks specificity), so every card's menu rendered OPEN on load and
+    # the outside-click/Escape handlers — which only set hidden=true — could
+    # never dismiss it. The author [hidden] rule (0,2,0) restores it. Assert
+    # on the SERVED stylesheet so a container shipping the old bytes fails.
+    m_menu_hidden = re.search(r"\.trip-menu\[hidden\]\s*\{([^}]*)\}", css_src)
+    check("menu: served style.css has .trip-menu[hidden] { display: none } "
+          "(overflow menu hidden on load)",
+          m_menu_hidden is not None and "display: none" in m_menu_hidden.group(1),
+          "(rule missing or lacks display:none — menus stuck open on load)")
+
     # --- inline errors (11 blocking native dialogs replaced) -----------------
     m_alert = re.search(r"(?<![A-Za-z_$])alert\s*\(", js_src)
     check("errors: zero native alert() calls left in app.js",

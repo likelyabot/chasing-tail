@@ -289,6 +289,14 @@ button.armed { background: var(--danger); color: #fff; border-color: var(--dange
   padding: 6px; min-width: 130px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
+/* The `hidden` attribute drives show/hide (app.js toggles menu.hidden).
+   Without this author rule, .trip-menu's `display: flex` (above) overrides
+   the UA stylesheet's [hidden] { display: none } — author origin always
+   beats UA origin — so every card's menu rendered OPEN on load and the
+   outside-click/Escape handlers (which only set hidden=true) could not
+   dismiss it. Specificity (0,2,0) > (0,1,0) restores the intended
+   behaviour; clearing `hidden` re-applies display:flex. (t_b248c0c3) */
+.trip-menu[hidden] { display: none; }
 .trip-menu button { text-align: left; white-space: nowrap; }
 
 /* Permanent water-name label on the map (task t_ecd42a85): the water body
