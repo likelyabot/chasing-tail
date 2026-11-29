@@ -236,10 +236,10 @@ function esc(s) {
 
 // Attribute-context escape (gate review R1-H6): esc() escapes & < > but NOT
 // double quotes, so it must never be interpolated inside quoted HTML
-// attributes — a stored gear name like  X" onfocus="alert(1)  broke out of
-// value="..." and planted a live event handler (demonstrated on the scratch
-// instance; the gear row is global and the API is unauthenticated).
-// Escapes the full set for attribute positions.
+// attributes — a stored gear name carrying a double quote plus an onfocus=
+// payload broke out of value="..." and planted a live event handler
+// (demonstrated on the scratch instance; the gear row is global and the
+// API is unauthenticated). Escapes the full set for attribute positions.
 function escAttr(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",

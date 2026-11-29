@@ -366,6 +366,25 @@ PARAM_NAMES = {
     "63680": "Turbidity",
 }
 
+# Allowed UNITS per gauge role. The legacy IV/DV layers query without a
+# parameter filter, and pre-fix cache entries may hold a series outside the
+# role's family (observed: a 14-month-old storage volume, Acre-ft, served
+# under a 'reservoir stage' label — gate review R1-MED). Both the legacy
+# path and the cache fallback refuse anything outside this table.
+_ROLE_UNITS = {
+    "stage": {"ft"},
+    "outflow": {"cfs"},
+    "primary": {"ft", "cfs"},
+    "secondary": {"ft", "cfs"},
+    "indicator": {"ft", "cfs"},
+}
+
+
+def _role_family_ok(role: str, unit: str | None) -> bool:
+    """True when the unit is plausibly the quantity this role reports."""
+    return unit in _ROLE_UNITS.get(role, {"ft", "cfs"})
+
+
 NO_RECENT_DATA_AFTER_H = 30 * 24  # older than 30 days -> historical, not live
 
 
@@ -701,6 +720,11 @@ async def _gauge_payload(water: dict, spec: dict, client: httpx.AsyncClient) -> 
 
     # 3) last cached payload, labelled stale
     cached = _read_cache(cache_key)
+    if cached and not _role_family_ok(role, cached.get("unit")):
+        # Pre-fix cache entries can hold an out-of-family series (observed:
+        # a storage volume under a 'stage' label) — refuse to serve it;
+        # fall through to an honest no_data instead (gate review R1-MED).
+        cached = None
     if cached:
         out = {k: v for k, v in cached.items() if k not in ("_fetched_ts",)}
         out.update(base)
