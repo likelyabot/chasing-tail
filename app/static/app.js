@@ -22,7 +22,13 @@ $$(".tabs button").forEach((btn) =>
     // Toggle (not remove+add-one) so BOTH navs agree on the active tab —
     // a viewport crossing 720px swaps which nav is visible, and the newly
     // visible one must already show the right highlight.
-    $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === btn.dataset.tab));
+    $$(".tabs button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === btn.dataset.tab);
+      // Gate review R1-MED: aria-current is the programmatic active-tab
+      // signal (screen readers); the CSS class alone is invisible to them.
+      if (b.dataset.tab === btn.dataset.tab) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
     $$(".tab").forEach((t) => t.classList.add("hidden"));
     $("#tab-" + btn.dataset.tab).classList.remove("hidden");
     if (btn.dataset.tab === "plan") loadPlan();
@@ -226,6 +232,39 @@ function esc(s) {
   const d = document.createElement("div");
   d.textContent = s ?? "";
   return d.innerHTML;
+}
+
+// Attribute-context escape (gate review R1-H6): esc() escapes & < > but NOT
+// double quotes, so it must never be interpolated inside quoted HTML
+// attributes — a stored gear name like  X" onfocus="alert(1)  broke out of
+// value="..." and planted a live event handler (demonstrated on the scratch
+// instance; the gear row is global and the API is unauthenticated).
+// Escapes the full set for attribute positions.
+function escAttr(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+// Focus containment for modal overlays (gate review R1-MED): while a
+// role="dialog" overlay is open, Tab must not wander into the page behind
+// it, and closing returns focus to the opener. Returns a release fn.
+function trapFocus(root) {
+  const prev = document.activeElement;
+  const SEL = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  const onKey = (e) => {
+    if (e.key !== "Tab") return;
+    const els = [...root.querySelectorAll(SEL)].filter((el) => el.offsetParent !== null);
+    if (!els.length) return;
+    const first = els[0], last = els[els.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  document.addEventListener("keydown", onKey, true);
+  return () => {
+    document.removeEventListener("keydown", onKey, true);
+    if (prev && prev.focus) prev.focus();
+  };
 }
 
 // Clock part of a local ISO datetime ("2026-11-25T06:42" -> "06:42").
@@ -432,7 +471,7 @@ async function boot() {
   fillSelect("#pf-water", WATERS.map((w) => [w.slug, w.name]));
   fillSelect("#tf-water", WATERS.map((w) => [w.id, w.name]));
   fillSelect("#wf-water", WATERS.map((w) => [w.slug, w.name]));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localTodayIso(); // local, not UTC (R1-LOW)
   $("#tf-date").value = today;
   $("#pf-date").value = today;
   await loadTrips();
@@ -441,7 +480,7 @@ async function boot() {
 }
 
 function fillSelect(sel, pairs) {
-  $(sel).innerHTML = pairs.map(([v, l]) => `<option value="${esc(String(v))}">${esc(l)}</option>`).join("");
+  $(sel).innerHTML = pairs.map(([v, l]) => `<option value="${escAttr(String(v))}">${esc(l)}</option>`).join("");
 }
 
 // ---------- trips ----------
@@ -534,10 +573,10 @@ async function renderCatches(tripId) {
 function editTripDialog(trip) {
   return new Promise((resolve) => {
     const waterOpts = WATERS.map((w) =>
-      `<option value="${esc(w.name)}"${String(w.id) === String(trip.water_id) ? " selected" : ""}>${esc(w.name)}</option>`
+      `<option value="${escAttr(w.name)}"${String(w.id) === String(trip.water_id) ? " selected" : ""}>${esc(w.name)}</option>`
     ).join("");
     const statusOpts = ["planned", "completed", "cancelled"].map((s) =>
-      `<option value="${s}"${s === trip.status ? " selected" : ""}>${s}</option>`
+      `<option value="${escAttr(s)}"${s === trip.status ? " selected" : ""}>${s}</option>`
     ).join("");
     const dlg = document.createElement("div");
     dlg.className = "dlg-backdrop";
@@ -547,9 +586,9 @@ function editTripDialog(trip) {
         <label class="meta" for="dlg-water">Water</label>
         <select id="dlg-water">${waterOpts}</select>
         <label class="meta" for="dlg-date">Date</label>
-        <input id="dlg-date" type="date" value="${esc(trip.date || "")}">
+        <input id="dlg-date" type="date" value="${escAttr(trip.date || "")}">
         <label class="meta" for="dlg-species">Target species</label>
-        <input id="dlg-species" type="text" value="${esc(trip.target_species || "")}" placeholder="(optional)">
+        <input id="dlg-species" type="text" value="${escAttr(trip.target_species || "")}" placeholder="(optional)">
         <label class="meta" for="dlg-notes">Notes</label>
         <textarea id="dlg-notes" rows="2" placeholder="(optional)">${esc(trip.notes || "")}</textarea>
         <label class="meta" for="dlg-status">Status</label>
@@ -563,11 +602,13 @@ function editTripDialog(trip) {
     </div>`;
     document.body.appendChild(dlg);
     $("#dlg-date").focus();
+    const releaseTrap = trapFocus(dlg);
     let done = false;
     const close = (v) => {
       if (done) return;
       done = true;
       document.removeEventListener("keydown", onKey, true);
+      releaseTrap();
       dlg.remove();
       resolve(v);
     };
@@ -748,7 +789,7 @@ function renderPlanBody(body, p) {
   }
   if (p.kayak) {
     html += `<div class="plan-kayak"><span class="kbadge ${esc(p.kayak.level)}" ` +
-      `title="${esc(p.kayak.reason)}">${esc(p.kayak.flag)}</span></div>`;
+      `title="${escAttr(p.kayak.reason)}">${esc(p.kayak.flag)}</span></div>`;
   }
   if (!html) html = `<div class="meta">No plan data for this water.</div>`;
   body.innerHTML = html;
@@ -843,7 +884,7 @@ function renderBriefing(body, b) {
   }
   if (plan.kayak && plan.kayak.flag) {
     html += `<div class="plan-kayak"><span class="kbadge ${esc(plan.kayak.level)}" ` +
-      `title="${esc(plan.kayak.reason || "")}">${esc(plan.kayak.flag)}</span></div>`;
+      `title="${escAttr(plan.kayak.reason || "")}">${esc(plan.kayak.flag)}</span></div>`;
   }
   html += `</div>`;
 
@@ -1076,6 +1117,8 @@ async function renderPhotos(tripId) {
   box.hidden = !photos.length;
 }
 
+let lightboxTrap = null; // focus-trap release fn for the lightbox overlay (R1-MED)
+
 function openLightbox(url, photoId, tripId) {
   let ov = $("#lightbox");
   if (!ov) {
@@ -1112,12 +1155,15 @@ function openLightbox(url, photoId, tripId) {
   img.dataset.photoid = photoId || "";
   img.dataset.tripid = tripId || "";
   ov.classList.remove("hidden");
+  if (lightboxTrap) lightboxTrap(); // re-open: drop the stale trap first
+  lightboxTrap = trapFocus(ov);
 }
 
 function closeLightbox() {
   const ov = $("#lightbox");
   if (!ov) return;
   ov.classList.add("hidden");
+  if (lightboxTrap) { lightboxTrap(); lightboxTrap = null; }
   const img = $("#lightbox-img");
   if (img) img.removeAttribute("src");
 }
@@ -1332,7 +1378,10 @@ function zoomForBounds(bounds, map) {
   const wM = Math.abs(nw.lng - se.lng) * mLng;
   if (hM < 1 && wM < 1) return 18;
   const mppMin = Math.max(hM / size.y, wM / size.x); // min m/px that fits
-  const z = Math.log2(156543.03 / (mppMin * Math.cos(cy)));
+  // Leaflet: m/px(z) = 156543.03 · cos(φ) / 2^z  ⇒  z = log2(156543.03·cos(φ)/mppMin).
+  // (Gate review R1-MED: cos was on the wrong side — dividing by it
+  // over-zoomed ~0.7 levels at 39°N.)
+  const z = Math.log2((156543.03 * Math.cos(cy)) / mppMin);
   return Number.isFinite(z) ? z : 12;
 }
 
@@ -1355,8 +1404,10 @@ function waterFloorZoom(w, map) {
   const size = map.getSize();
   const minPx = Math.max(Math.min(size.x, size.y), 50);
   const phi = (w.lat * Math.PI) / 180;
-  // m/px(z) = 156543.03 / (2^z · cos φ); require dM / m/px(z) >= 0.5·minPx.
-  const z = Math.log2((156543.03 * 0.5 * minPx) / (dM * Math.cos(phi)));
+  // m/px(z) = 156543.03 · cos(φ) / 2^z; require dM / m/px(z) >= 0.5·minPx.
+  // (Gate review R1-MED: cos(φ) belongs in the NUMERATOR — dividing by it
+  // lowered the floor ~0.7 levels at 39°N.)
+  const z = Math.log2((156543.03 * 0.5 * minPx * Math.cos(phi)) / dM);
   return Math.min(17, Math.max(10, Math.ceil(z)));
 }
 
@@ -1414,6 +1465,16 @@ function initMapIfNeeded() {
   tiles.on("tileerror", () => setTilesNote(true));
   tiles.addTo(map);
   map.on("click", onMapClick);
+  // Keyboard spot placement (gate review R1-MED): in add mode the map
+  // container is focusable (see setMapAdding); Enter drops a spot at the
+  // current view center — a mouse-free path to the same flow.
+  map.getContainer().addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && MAP.adding) {
+      e.preventDefault();
+      const c = map.getCenter();
+      dropSpotAt(+c.lat.toFixed(5), +c.lng.toFixed(5));
+    }
+  });
   MAP.map = map;
   // Watchdog: no tile within 8s ⇒ assume offline tiles.
   MAP.watchdog = setTimeout(() => { if (!MAP.tilesOk) setTilesNote(true); }, 8000);
@@ -1505,9 +1566,16 @@ async function renderMapSpots() {
 function setMapAdding(on) {
   MAP.adding = on;
   const btn = $("#mp-add");
-  btn.textContent = on ? "✓ click the map to drop it…" : "＋ add spot (click map)";
+  btn.textContent = on ? "✓ click the map to drop it… (or press Enter)" : "＋ add spot (click map)";
   btn.classList.toggle("active", on);
-  if (MAP.map) MAP.map.getContainer().style.cursor = on ? "crosshair" : "";
+  const cont = MAP.map ? MAP.map.getContainer() : null;
+  if (cont) {
+    cont.style.cursor = on ? "crosshair" : "";
+    // Keyboard path (R1-MED): the map container becomes focusable in add
+    // mode so Enter-at-view-center can drop a spot without a mouse.
+    cont.tabIndex = on ? 0 : -1;
+    if (on) cont.focus();
+  }
   applyAddingModeToMarker();
 }
 
@@ -1523,7 +1591,7 @@ function spotDialog(title, initialName, initialNotes) {
       <h3 style="margin-top:0">${esc(title)}</h3>
       <form data-dlg-form>
         <label class="meta" for="dlg-spot-name">Spot name</label>
-        <input id="dlg-spot-name" type="text" maxlength="100" value="${esc(initialName || "")}">
+        <input id="dlg-spot-name" type="text" maxlength="100" value="${escAttr(initialName || "")}">
         <label class="meta" for="dlg-spot-notes">Notes</label>
         <textarea id="dlg-spot-notes" rows="2" maxlength="2000" placeholder="(optional)">${esc(initialNotes || "")}</textarea>
         <div class="err" data-dlg-error role="alert" hidden></div>
@@ -1535,11 +1603,13 @@ function spotDialog(title, initialName, initialNotes) {
     </div>`;
     document.body.appendChild(dlg);
     $("#dlg-spot-name").focus();
+    const releaseTrap = trapFocus(dlg);
     let done = false;
     const close = (v) => {
       if (done) return;
       done = true;
       document.removeEventListener("keydown", onKey, true);
+      releaseTrap();
       dlg.remove();
       resolve(v);
     };
@@ -1563,13 +1633,15 @@ function spotDialog(title, initialName, initialNotes) {
   });
 }
 
-async function onMapClick(e) {
-  if (!MAP.adding) return;
-  const lat = +e.latlng.lat.toFixed(5);
-  const lon = +e.latlng.lng.toFixed(5);
+async function dropSpotAt(lat, lon) {
   const r = await spotDialog("Add spot", "", "");
   if (!r) return;
   addSpotAt(lat, lon, r.name, r.notes || null);
+}
+
+async function onMapClick(e) {
+  if (!MAP.adding) return;
+  await dropSpotAt(+e.latlng.lat.toFixed(5), +e.latlng.lng.toFixed(5));
 }
 
 async function addSpotAt(lat, lon, name, notes) {
@@ -1586,7 +1658,16 @@ async function addSpotAt(lat, lon, name, notes) {
 function openMapForWater(slug) {
   if (slug) {
     const sel = $("#mp-water");
-    if (sel && [...sel.options].some((o) => o.value === slug)) sel.value = slug;
+    if (sel) {
+      // The select is populated lazily in loadMapView — assigning .value
+      // before any <option> exists is silently dropped, so the first
+      // open-from-trip-card opened the map on the WRONG water (gate review
+      // R1-MED). Populate first, exactly like boot() does.
+      if (sel.options.length === 0) {
+        fillSelect("#mp-water", WATERS.map((w) => [w.slug, w.name]));
+      }
+      if ([...sel.options].some((o) => o.value === slug)) sel.value = slug;
+    }
   }
   const btn = $('.tabs button[data-tab="map"]');
   if (btn) btn.click(); // tab handler runs loadMapView()
@@ -1824,7 +1905,7 @@ async function loadWeather() {
       const stale = nws.stale ? ` <span class="stale">(cached ${fmtTs(nws.fetched_at) || "?"}, stale)</span>` : "";
       nwsHtml = `
         <div class="card">
-          <h3 style="margin-top:0">NWS forecast <span class="meta">(${esc(nws.office)} grid ${esc(nws.grid)},${esc(nws.gridY)})</span>${stale}</h3>
+          <h3 style="margin-top:0">NWS forecast <span class="meta">(${esc((nws.office || "").split("/").pop())} grid ${esc(nws.grid)},${esc(nws.gridY)})</span>${stale}</h3>
           <div class="meta" style="margin-bottom:8px">${esc(nws.headline || "")}</div>
           ${(nws.periods || []).slice(0, 8).map((p) => `
             <div class="period">
@@ -1885,7 +1966,7 @@ async function loadWeather() {
           ${sunLine}
           ${lunarLine}
           <div class="hourbar">${temps.map((t, i) =>
-            `<div class="bar" title="${esc(h.time[i])} ${t}°F wind ${winds[i]} mph"
+            `<div class="bar" title="${escAttr(h.time[i])} ${t}°F wind ${winds[i]} mph"
               style="height:${Math.round(((t - tMin) / Math.max(tMax - tMin, 0.1)) * 100)}%"></div>`).join("")}</div>
           <div class="hourbar">${winds.map((wd, i) =>
             `<div class="bar wind" title="wind ${wd} mph"
@@ -1955,6 +2036,10 @@ async function loadWeather() {
   }
 }
 $("#wf-go").addEventListener("click", loadWeather);
+// Selecting a different water must reload immediately — otherwise the panel
+// silently keeps the previous water's data (gate review R1-MED; mirrors the
+// map tab's change handler).
+$("#wf-water").addEventListener("change", loadWeather);
 
 // ---------- gear ----------
 let gearEditing = false;
@@ -2013,14 +2098,14 @@ function gearFlash(msg) {
 }
 
 const rodRowHtml = (r) => `<div class="gear-row">
-  <input data-f="name" maxlength="100" placeholder="rod name" value="${esc(r.name)}">
-  <input data-f="use" maxlength="200" placeholder="used for…" value="${esc(r.use)}">
+  <input data-f="name" maxlength="100" placeholder="rod name" value="${escAttr(r.name)}">
+  <input data-f="use" maxlength="200" placeholder="used for…" value="${escAttr(r.use)}">
   <button class="danger" data-delrow="rods" style="padding:4px 10px">✕</button>
 </div>`;
 const reelRowHtml = (r) => `<div class="gear-row">
-  <input data-f="name" maxlength="100" placeholder="reel name" value="${esc(r.name)}">
-  <input data-f="pairing" maxlength="100" placeholder="pairs with" value="${esc(r.pairing)}">
-  <input data-f="line" maxlength="200" placeholder="line" value="${esc(r.line)}">
+  <input data-f="name" maxlength="100" placeholder="reel name" value="${escAttr(r.name)}">
+  <input data-f="pairing" maxlength="100" placeholder="pairs with" value="${escAttr(r.pairing)}">
+  <input data-f="line" maxlength="200" placeholder="line" value="${escAttr(r.line)}">
   <button class="danger" data-delrow="reels" style="padding:4px 10px">✕</button>
 </div>`;
 
@@ -2283,8 +2368,13 @@ $("#fb-batches").addEventListener("click", async (e) => {
 // never a fabrication. The deterministic GO/CAUTION verdict in the briefing
 // stays the source of truth; this pane is advisory commentary only.
 let chatBusy = false;
+let chatCtrl = null;   // AbortController for the in-flight request (R1-MED)
+let lastChat = null;   // {question, waterSlug, dateStr} — lets Retry re-post
 
-function chatLocalToday() {
+// Local calendar date (NOT toISOString().slice — that is the UTC date, which
+// is "tomorrow" between local midnight and 08:00 in America/Los_Angeles;
+// gate review R1-LOW). Used for form defaults AND the chat tab.
+function localTodayIso() {
   const d = new Date();
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
@@ -2296,7 +2386,7 @@ function loadChat() {
     fillSelect("#chat-water", WATERS.map((w) => [w.slug, w.name]));
   }
   const dt = $("#chat-date");
-  if (dt && !dt.value) dt.value = chatLocalToday();
+  if (dt && !dt.value) dt.value = localTodayIso();
 }
 
 function chatMsg(cls, html) {
@@ -2309,21 +2399,30 @@ function chatMsg(cls, html) {
   return div;
 }
 
-async function sendChat() {
+async function sendChat(opts = {}) {
   if (chatBusy) return;
   const input = $("#chat-input");
-  const question = input.value.trim();
+  // Retry re-sends the held question (R1-MED: the old code cleared the
+  // input before the request, so a failure cost a retype).
+  const question = opts.retry && lastChat ? lastChat.question : input.value.trim();
   if (!question) return;
-  const waterSlug = $("#chat-water").value;
-  const dateStr = $("#chat-date").value || chatLocalToday();
+  const waterSlug = opts.retry && lastChat ? lastChat.waterSlug : $("#chat-water").value;
+  const dateStr = opts.retry && lastChat ? lastChat.dateStr : ($("#chat-date").value || localTodayIso());
+  lastChat = { question, waterSlug, dateStr };
   input.value = "";
   chatMsg("user", esc(question));
-  const thinking = chatMsg("bot thinking", "Thinking… (a few seconds)");
+  // Honest label: the server can spend up to ~20s on briefing upstreams +
+  // LLM_TIMEOUT (default 30s). Stop wires an AbortController (R1-MED).
+  const thinking = chatMsg("bot thinking",
+    "Thinking… (can take up to a minute) <button class=\"chat-stop\" type=\"button\">Stop</button>");
   chatBusy = true;
   $("#chat-send").disabled = true;
+  chatCtrl = new AbortController();
+  thinking.querySelector(".chat-stop").addEventListener("click", () => chatCtrl.abort());
   try {
     const r = await api("/api/assistant/query", {
       method: "POST",
+      signal: chatCtrl.signal,
       body: JSON.stringify({ water_slug: waterSlug, date: dateStr, question }),
     });
     thinking.remove();
@@ -2334,9 +2433,16 @@ async function sendChat() {
     chatMsg("bot" + (r.status === "answered" ? "" : " muted"), badge + esc(r.answer));
   } catch (e) {
     thinking.remove();
-    chatMsg("bot error", "⚠️ " + esc(e.message));
+    if (e.name === "AbortError") {
+      chatMsg("bot muted", "Stopped.");
+    } else {
+      const errDiv = chatMsg("bot error",
+        `⚠️ ${esc(e.message)} <button class="chat-retry" type="button">Try again</button>`);
+      errDiv.querySelector(".chat-retry").addEventListener("click", () => sendChat({ retry: true }));
+    }
   } finally {
     chatBusy = false;
+    chatCtrl = null;
     $("#chat-send").disabled = false;
     input.focus();
   }

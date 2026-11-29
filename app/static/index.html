@@ -11,6 +11,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0e1512">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
 <!-- Leaflet (map tab) via CDN — frontend-only, no build step. If the CDN is
      unreachable the app.js map code degrades to a "needs a connection" note
@@ -22,7 +23,7 @@
 <!-- Connectivity banner (PWA): "offline — showing cached data" persists
      while navigator.onLine is false; the SW's "ct:stale" message flashes
      it transiently on a network blip that fell back to cached API data. -->
-<div id="net-banner" class="net-banner" hidden></div>
+<div id="net-banner" class="net-banner" role="status" hidden></div>
 <header>
   <div class="brand"><img class="brand-logo" src="/favicon.svg" alt="" aria-hidden="true" width="26" height="26"> Chasing Tail(s) <span class="sub">LAN trip planner</span></div>
   <!-- class="tabs": the header nav AND the mobile bottom bar share this
@@ -146,10 +147,10 @@
     <div id="chat-log" class="chat-log" aria-live="polite"></div>
     <div class="card row chat-input-row">
       <input type="text" id="chat-input" maxlength="2000" autocomplete="off"
+             aria-label="Ask the assistant about this water"
              placeholder="e.g. What's the trout limit here, and is it a GO for that date?">
       <button id="chat-send">Ask</button>
     </div>
-    <div id="chat-err" class="err" hidden></div>
   </section>
 
 </main>

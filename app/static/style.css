@@ -114,6 +114,10 @@ button.armed { background: var(--danger); color: #fff; border-color: var(--dange
 .chat-msg.error { border-color: var(--danger); }
 .chat-msg.thinking { color: var(--dim); font-style: italic; }
 .chat-status { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--warn); margin-bottom: 4px; }
+/* Chat Stop / Retry affordances (gate review R1-MED): small inline buttons
+   inside the thinking / error bubbles. */
+.chat-stop, .chat-retry { margin-left: 10px; padding: 2px 10px; font-size: .75rem; cursor: pointer; background: transparent; border: 1px solid var(--border); color: inherit; border-radius: 6px; vertical-align: baseline; }
+.chat-stop:hover, .chat-retry:hover { background: var(--panel-hover, rgba(255,255,255,.08)); }
 .chat-input-row input[type="text"] { flex: 1; min-width: 200px; }
 .period { display: flex; gap: 12px; padding: 7px 0; border-top: 1px dashed var(--border); font-size: .92rem; }
 .period .nm { min-width: 90px; color: var(--dim); }
