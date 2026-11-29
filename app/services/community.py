@@ -198,6 +198,11 @@ def _parse_json(text: str) -> list[dict]:
     """
     try:
         obj = json.loads(text)
+    except RecursionError:
+        # Pathologically nested JSON blows the interpreter recursion limit;
+        # RecursionError is NOT a ValueError subclass, so without this it
+        # escaped as a 500 (gate review R1-H1). Convert to the typed 400.
+        raise ValueError("invalid JSON: nesting too deep") from None
     except ValueError as e:
         raise ValueError(f"invalid JSON: {e}") from None
     if isinstance(obj, list):
@@ -577,19 +582,29 @@ async def _reddit_section(conn: sqlite3.Connection, water_slug: str | None, days
         return base
 
     cached = _read_cache("reddit_feed")
-    error: str | None = None
-    if not (isinstance(cached, dict) and cached.get("posts") is not None):
-        error = "no cached feed yet"
-    else:
+    if isinstance(cached, dict) and cached.get("posts") is not None:
+        # Poll when the cache is MISSING as well as stale — the old code only
+        # polled a stale cache, so a freshly-enabled feed deadlocked on
+        # "no cached feed yet" forever (gate review R1-H4). Concurrent misses
+        # serialize on _FEED_LOCK inside poll_reddit; the duplicate poll is
+        # an idempotent upsert.
         age = time.time() - float(cached.get("_fetched_ts") or 0)
-        if age > config.TTL_REDDIT:
-            try:
-                _, errs = await poll_reddit(conn)
-                cached = _read_cache("reddit_feed") or cached
-                error = "; ".join(errs) if errs else None
-            except Exception as e:
-                log.warning("reddit poll failed — serving stale: %s", e)
-                error = str(e)
+        need_poll = age > config.TTL_REDDIT
+        have_cache = True
+    else:
+        need_poll = True
+        have_cache = False
+    error: str | None = None
+    if not have_cache:
+        error = "no cached feed yet"
+    if need_poll:
+        try:
+            _, errs = await poll_reddit(conn)
+            cached = _read_cache("reddit_feed") or cached
+            error = "; ".join(errs) if errs else None
+        except Exception as e:
+            log.warning("reddit poll failed — serving stale: %s", e)
+            error = str(e)
 
     stale = False
     posts: list[dict] = []
